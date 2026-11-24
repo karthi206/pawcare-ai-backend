@@ -13,8 +13,8 @@ from extensions import db
 from models import Case, User
 from clustering import detect_clusters
 from config import UPLOAD_FOLDER
-from ml import model, general_model, class_means, cov_inv, predict_image, is_likely_dog
-from utils.validation import validate_image_file
+from ml import model, general_model, class_means, cov_inv, predict_image, is_likely_dog, MODEL_VERSION
+from utils.validation import validate_image_file, strip_metadata_and_save
 from services.geocoding import resolve_coordinates_to_address
 from helpers import get_current_user_obj, require_verified_vet_or_admin
 from extensions import limiter
@@ -41,19 +41,13 @@ def upload():
     if not is_valid:
         return jsonify({"error": "invalid_image", "message": error_message}), 400
 
-    # Compute hash for dedup check before saving/uploading
-    file.stream.seek(0)
-    file_bytes = file.stream.read()
-    image_hash = hashlib.sha256(file_bytes).hexdigest()
-    file.stream.seek(0)
-
-    # Save temporarily to disk for model inference
+    # Save temporarily to disk for model inference, stripping all EXIF/GPS metadata
+    # and normalizing orientation, then hash the sanitized bytes for deduplication
     original_filename = secure_filename(file.filename or 'upload.jpg')
     extension = os.path.splitext(original_filename)[1] or '.jpg'
     temp_filename = f"{uuid.uuid4().hex}{extension}"
     temp_filepath = os.path.join(UPLOAD_FOLDER, temp_filename)
-    file.stream.seek(0)
-    file.save(temp_filepath)
+    image_hash = strip_metadata_and_save(file, temp_filepath)
 
     try:
         if not is_likely_dog(general_model, temp_filepath):
@@ -130,8 +124,9 @@ def upload():
                     "message": "Image storage failed, please try again."
                 }), 502
 
+            valid_user = db.session.get(User, int(user_id)) if user_id else None
+            is_admin_or_vet = bool(valid_user and valid_user.role in ('vet', 'admin'))
             try:
-                valid_user = db.session.get(User, int(user_id)) if user_id else None
                 reported_id = valid_user.id if valid_user else None
 
                 new_case = Case(
@@ -144,6 +139,8 @@ def upload():
                     latitude=case_lat,
                     longitude=case_lng,
                     reported_by_id=reported_id,
+                    model_version=MODEL_VERSION,
+                    ood_distance=result.get("ood_distance"),
                 )
                 db.session.add(new_case)
                 db.session.commit()
@@ -155,8 +152,11 @@ def upload():
                     "error": "database_error",
                     "message": "Failed to record case data."
                 }), 500
+        else:
+            valid_user = None
+            is_admin_or_vet = False
 
-        return jsonify({
+        resp_payload = {
             "case_id": case_id,
             "prediction": result["prediction"],
             "confidence": round(result["confidence"], 3) if result["confidence"] is not None else None,
@@ -164,9 +164,12 @@ def upload():
             "is_ambiguous": result["is_ambiguous"],
             "second_prediction": result["second_prediction"],
             "second_confidence": round(result["second_confidence"], 3) if result["second_confidence"] else None,
-            "ood_distance": result["ood_distance"],
             "message": result["message"],
-        })
+        }
+        if is_admin_or_vet:
+            resp_payload["model_version"] = MODEL_VERSION
+            resp_payload["ood_distance"] = result.get("ood_distance")
+        return jsonify(resp_payload)
     except Exception as inference_err:
         logger.exception(f"[upload] Error during inference/processing: {inference_err}")
         return jsonify({"error": "processing_failed", "message": "Image analysis failed. Please try again."}), 500
@@ -214,12 +217,13 @@ def get_cases():
     if not user:
         return jsonify({"error": "unauthorized", "message": "Authentication required."}), 401
 
-    if user.role in ('vet', 'admin'):
+    is_admin_or_vet = user.role in ('vet', 'admin')
+    if is_admin_or_vet:
         cases = Case.query.order_by(Case.created_at.desc()).all()
     else:
         cases = Case.query.filter_by(reported_by_id=user.id).order_by(Case.created_at.desc()).all()
 
-    return jsonify([case.to_dict() for case in cases])
+    return jsonify([case.to_dict(include_internal=is_admin_or_vet) for case in cases])
 
 
 @cases_bp.route('/cases/<int:case_id>', methods=['GET'])
@@ -234,10 +238,11 @@ def get_case(case_id):
     if not case:
         return jsonify({"error": "Case not found"}), 404
 
-    if user.role not in ('vet', 'admin') and case.reported_by_id != user.id:
+    is_admin_or_vet = user.role in ('vet', 'admin')
+    if not is_admin_or_vet and case.reported_by_id != user.id:
         return jsonify({"error": "You don't have access to this case"}), 403
 
-    return jsonify(case.to_dict())
+    return jsonify(case.to_dict(include_internal=is_admin_or_vet))
 
 
 @cases_bp.route('/clusters', methods=['GET'])
@@ -289,4 +294,4 @@ def update_case_status(case_id):
         case.reviewed_by_id = user.id
 
     db.session.commit()
-    return jsonify(case.to_dict())
+    return jsonify(case.to_dict(include_internal=True))

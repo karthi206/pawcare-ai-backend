@@ -29,9 +29,11 @@ class Case(db.Model):
     # they'll just show up as "unowned" and only visible to vets/admins.
     reported_by_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
     image_hash = db.Column(db.String(64), index=True, nullable=True)
+    model_version = db.Column(db.String(50), nullable=True)
+    ood_distance = db.Column(db.Float, nullable=True)
 
-    def to_dict(self):
-        return {
+    def to_dict(self, include_internal=False):
+        data = {
             "id": self.id,
             "filename": self.filename,
             "prediction": self.prediction,
@@ -45,6 +47,10 @@ class Case(db.Model):
             "vet_confirmed_label": self.vet_confirmed_label,
             "reported_by_id": self.reported_by_id,
         }
+        if include_internal:
+            data["model_version"] = self.model_version
+            data["ood_distance"] = self.ood_distance
+        return data
 
 class User(db.Model):
     id = db.Column(db.Integer, primary_key=True)

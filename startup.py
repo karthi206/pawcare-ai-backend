@@ -74,6 +74,20 @@ def run_startup_migrations(db):
             except Exception:
                 conn.rollback()
 
+            try:
+                conn.execute(db.text('ALTER TABLE "case" ADD COLUMN model_version VARCHAR(50)'))
+                conn.commit()
+                print("[startup] Added missing model_version column to case table.")
+            except Exception:
+                conn.rollback()
+
+            try:
+                conn.execute(db.text('ALTER TABLE "case" ADD COLUMN ood_distance FLOAT'))
+                conn.commit()
+                print("[startup] Added missing ood_distance column to case table.")
+            except Exception:
+                conn.rollback()
+
             # Data migration: convert any lat/long coordinates stored in
             # case.location into readable wording addresses.
             try:

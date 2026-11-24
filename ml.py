@@ -21,7 +21,10 @@ class_means, cov_inv = load_ood_reference(CLASS_MEANS_PATH, COV_INV_PATH)
 # CONFIDENCE_THRESHOLD is applied inside predict_image() (defaults to the
 # data-justified 0.7 from cnn_model.py); no longer computed here.
 
+# Single model version constant tied to the model files in model/
+MODEL_VERSION = "v2.0"
+
 __all__ = [
     "model", "general_model", "class_means", "cov_inv",
-    "predict_image", "is_likely_dog",
+    "predict_image", "is_likely_dog", "MODEL_VERSION",
 ]
