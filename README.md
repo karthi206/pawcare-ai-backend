@@ -75,6 +75,14 @@ PawCare AI is a full-stack machine learning application that detects skin diseas
 
 ---
 
+## 📐 Architecture and Design
+
+Detailed specifications, component interactions, threat models, and operational capacity analyses are documented in:
+- 📄 [PawCare AI System Design & Review](docs/SYSTEM_DESIGN.md) — Comprehensive technical architecture, capacity modeling, threat review, and roadmap.
+- 🏛️ [Architecture Specification](ARCHITECTURE.md) — Production architecture overview, rate-limiting concurrency, and fail-closed token revocation.
+
+---
+
 ## 🚀 Live Demo
 
 **Try it now:**
@@ -211,15 +219,23 @@ Frontend runs at: `http://localhost:5173`
 
 ## 🔐 Security Considerations
 
-- ✅ JWT authentication in httpOnly cookies (not localStorage) with CSRF double-submit protection, 24h expiry
-- ✅ Role-based access control (user/vet/admin), enforced server-side on every protected route
-- ✅ Secure password hashing
-- ✅ CORS configured for trusted origins only
-- ✅ SQL injection protection via SQLAlchemy ORM
+- ✅ JWT authentication in httpOnly cookies (not localStorage) with CSRF double-submit protection, configurable 4h expiry (`JWT_ACCESS_TOKEN_HOURS`)
+- ✅ Token revocation blocklist (`TokenBlocklist`) with fail-closed revocation check on every authenticated request
+- ✅ Role-based access control (user/vet/admin), verified live against PostgreSQL on every protected request
+- ✅ Werkzeug `ProxyFix` middleware with strict `TRUST_PROXY_HOPS` validation for real client IP attribution behind Vercel/Render
+- ✅ Flask-Limiter rate limiting across mutating and third-party routes (`/auth/login`, `/upload`, `/api/geocode/reverse` [30/min], `/api/ngos/live-nearby` [10/min])
+- ✅ Strict open-redirect prevention on `/uploads/<filename>` with `urllib.parse` HTTPS validation restricting redirects strictly to `res.cloudinary.com`
+- ✅ HTML injection / XSS prevention via `html.escape()` on all user-supplied fields in transactional vet/admin emails
+- ✅ Generic error sanitization on `/upload` failure responses preventing traceback disclosure to clients
+- ✅ Fail-loud startup enforcement: missing `DATABASE_URL`, weak `JWT_SECRET_KEY` (<32 chars), or missing `FIXED_ADMIN_PASSWORD` halts boot
+- ✅ PII protection: NGO IDs logged instead of plaintext email addresses on notification dispatch failures
+- ✅ Password policy strictly enforcing `MIN_PASSWORD_LENGTH = 8` on registration and password updates
+- ✅ Pet status enumeration validation strictly enforced against `{'available', 'adopted', 'pending'}`
+- ✅ Gated diagnostic route `/api/_debug/ip` returning 404 by default unless `DEBUG_IP_ROUTE=true` is explicitly set
 - ✅ Image upload validation: extension allowlist, MIME check, Pillow verification, dimension bounds
 - ✅ Cloudinary-only image storage — no local disk fallback (returns 502 if upload fails, rather than persisting locally)
-- ✅ Per-endpoint cooldown on NGO outbreak notifications
-- ⚠️ No general-purpose rate limiting across the API (e.g. login/register are not throttled) — recommended before scaling beyond a demo/portfolio deployment
+- ✅ Pinned production dependencies in `requirements.txt` (`cloudinary==1.46.0`, `requests==2.33.1`, `resend==2.42.0`)
+- ✅ Comprehensive automated test suite: **58 passed tests** in `tests/` covering auth, rate-limiting, uploads, emails, and security regressions
 
 ---
 
@@ -341,8 +357,7 @@ pawcare-frontend/
 |---|---|---|
 | No password reset | Not implemented | Contact admin |
 | No email verification | Not implemented | Manual approval workflow |
-| General API rate limiting missing | Security gap (NGO notify has a cooldown; other routes don't) | Monitor API usage |
-| No independent external validation dataset benchmarked | ML gap | Sourcing plan drafted, not yet executed |
+| No independent external validation dataset benchmarked | ML gap | Sourcing plan drafted (Roadmap Steps 11–12), not yet executed |
 | Mobile app not available | Out of scope | Responsive web design works well |
 | Model retraining manual | Not automated | Export vet corrections, retrain in Colab |
 
