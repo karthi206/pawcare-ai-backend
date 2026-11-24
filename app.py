@@ -1,6 +1,6 @@
 import os
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, abort
 from flask_cors import CORS
 from werkzeug.middleware.proxy_fix import ProxyFix
 from jwt.exceptions import (
@@ -197,6 +197,8 @@ def home():
 @app.route('/_debug/ip', methods=['GET'])
 @app.route('/api/_debug/ip', methods=['GET'])
 def debug_ip():
+    if os.environ.get("DEBUG_IP_ROUTE", "").strip().lower() != "true":
+        abort(404)
     return jsonify({
         "remote_addr": request.remote_addr,
         "x_forwarded_for": request.headers.get("X-Forwarded-For"),
