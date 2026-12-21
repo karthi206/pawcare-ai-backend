@@ -4,7 +4,7 @@ Prepared for Karthi · 23 Nov 2026 · Scope: full system (frontend, backend, ML,
 
 **How to read this.** Each section has up to three parts: **Current design** (what exists, from the repo and your decisions), **Review** (gaps and risks), and **Do next** (concrete changes). All review items have been audited and reconciled directly against the repository codebase (confirmed, corrected, or consolidated under Section 18: Planned / Future Work). Choices worth defending in an interview are tagged **Decision**.
 
-This reflects the reconciled repo state through late November 2026: backend split into blueprints, full test suite of 58 tests passing, ML v2 with dual-output MobileNetV2 at 96.77% test accuracy (0.70 confidence threshold), and all security release audit fixes implemented and verified.
+This reflects the reconciled repo state through mid-December 2026: backend split into blueprints, full test suite of 60 tests passing, ML v2 with dual-output MobileNetV2 at 96.77% original / 97.01% (n=335) leak-free Kaggle test accuracy (0.70 confidence threshold, T=1.5525, OOD >75.0), and all security release audit fixes implemented and verified.
 
 ## 1. Requirements
 
@@ -21,7 +21,7 @@ This reflects the reconciled repo state through late November 2026: backend spli
 | Quality | Target | Status |
 | --- | --- | --- |
 | Safety | Never present output as a diagnosis; reject garbage and low-confidence input instead of guessing | Designed in (OOD check, 0.70 threshold, disclaimer) |
-| Accuracy | High on a held-out set, honest on external data | 96.77% on the 433-image Kaggle test split; no external validation yet |
+| Accuracy | High on a held-out set, honest on external data | 96.77% (419/433) on original Kaggle test split; 97.01% (325/335, n=335) on leak-free subset after excluding 98 leaked test images; 246 Kaggle leakage clusters found; external RGB validation still pending |
 | Latency | p95 upload to result under 5 s warm, under 30 s cold | Unmeasured in production (proposed target; see Planned / Future Work) |
 | Availability | Best effort on free tiers, no SLA | Single instance |
 | Privacy | Minimize personal data; NGO-lookup GPS never stored | Mostly met; EXIF and case location need review (§9) |
@@ -233,7 +233,7 @@ These are theoretical sizing projections built from stated assumptions (100 case
 
 ## 9. Security, privacy and safety
 
-**Already in place (All 58 tests passing):** httpOnly cookie plus CSRF; JWT secret fails loudly if missing (>=32 chars); admin seeded from env vars with default password removed; ProxyFix with `TRUST_PROXY_HOPS` validation; upload validation (MIME, Pillow, dimensions); HTML escaping in emails (`html.escape`); generic `/upload` error sanitization; open-redirect fix on `/uploads/<filename>`; `DATABASE_URL` fail-loud startup check; NGO email redaction from logs; token blocklist revocation (`TokenBlocklist`) with fail-closed loader; rate limiting on `/api/geocode/reverse` (30/min) and `/api/ngos/live-nearby` (10/min); password minimum length of 8; pet status enum validation; dependency pinning (`requirements.txt`); and gated `/api/_debug/ip` behind `DEBUG_IP_ROUTE=true` (defaults to 404).
+**Already in place (All 60 tests passing):** httpOnly cookie plus CSRF; JWT secret fails loudly if missing (>=32 chars); admin seeded from env vars with default password removed; ProxyFix with `TRUST_PROXY_HOPS` validation; upload validation (MIME, Pillow, dimensions); HTML escaping in emails (`html.escape`); generic `/upload` error sanitization; open-redirect fix on `/uploads/<filename>`; `DATABASE_URL` fail-loud startup check; NGO email redaction from logs; token blocklist revocation (`TokenBlocklist`) with fail-closed loader; rate limiting on `/api/geocode/reverse` (30/min) and `/api/ngos/live-nearby` (10/min); password minimum length of 8; pet status enum validation; dependency pinning (`requirements.txt`); and gated `/api/_debug/ip` behind `DEBUG_IP_ROUTE=true` (defaults to 404).
 
 ### 9.1 Threat model
 
@@ -380,7 +380,7 @@ Keep the golden set small and licence-clean; don’t commit large datasets.
 
 ## 17. The 60-second explanation
 
-PawCare is a screening aid for dog skin conditions. A React app on Vercel talks through a rewrite proxy to a Flask API on Render, which runs a MobileNetV2 ONNX model behind three safety gates (dog check, out-of-distribution check, calibrated confidence) and refuses to guess when it is unsure. Cases go to Postgres and images to Cloudinary, vets confirm labels that feed future retraining, and clustered cases trigger outbreak alerts to partner NGOs. It scored 96.77% on a held-out test set and \[replace with your external-validation result once Steps 11–12 are done\] on an independent dataset. Every external dependency degrades gracefully, and I can say what I would change at 10× and 100× the traffic.
+PawCare is a screening aid for dog skin conditions. A React app on Vercel talks through a rewrite proxy to a Flask API on Render, which runs a MobileNetV2 ONNX model behind three safety gates (dog check, out-of-distribution check, calibrated confidence) and refuses to guess when it is unsure. Cases go to Postgres and images to Cloudinary, vets confirm labels that feed future retraining, and clustered cases trigger outbreak alerts to partner NGOs. It scored 96.77% on the original 433-image Kaggle test set and 97.01% (n=335) on the leak-free subset after removing 98 train/val-overlapping images, while external validation on an independent RGB dataset is still pending. Every external dependency degrades gracefully, and I can say what I would change at 10× and 100× the traffic.
 
 
 ## 18. Planned / Future Work

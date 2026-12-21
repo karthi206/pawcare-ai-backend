@@ -13,7 +13,8 @@ PawCare AI connects stray dog photo diagnosis, verified case tracking, outbreak 
   - **Dog Gate:** ImageNet classification gate (`general_imagenet_model.onnx` [13.34 MB]) rejecting non-dog uploads.
   - **OOD Detection:** Mahalanobis distance scoring against per-class training feature centroids (`class_means.npy` [0.03 MB], `cov_inv.npy` [12.5 MB]); distances > 75.0 rejected as `not_recognized` (HTTP 422).
   - **Calibration & Rejection:** Temperature scaling calibration ($T=1.5525$) with a data-justified 0.70 minimum confidence threshold; low-confidence predictions flagged as `unable_to_classify` with null saved predictions.
-  - **Performance:** 96.77% test accuracy (419/433) on the held-out Kaggle test set with per-class F1 between 0.93 and 0.995.
+  - **Performance:** `96.77%` raw accuracy (`419/433`; `98.02%` on `405` accepted) on the original Kaggle test split, and `97.01%` raw accuracy (`325/335`, `n=335`; `97.76%` on `312` accepted, macro F1 `95.93%` raw / `96.90%` accepted) on the leak-free subset after removing 98 test images with duplicates in train/val.
+  - **Limitations:** Kaggle is the only validated source; the Phase 1 audit found 246 train/val/test leakage clusters in the Kaggle dataset; per-class clean test sizes are small (`Hypersensitivity` 17, `Healthy` 34, `Fungal_infections` 38); and external validation on independent RGB data is still pending.
 
 ---
 
@@ -56,4 +57,4 @@ Flask-Limiter is configured via `extensions.py` using `key_func=get_remote_addre
 - **Pet Status Validation:** `status` enumeration strictly validated against `{'available', 'adopted', 'pending'}`.
 - **Gated Diagnostic Route:** `/api/_debug/ip` disabled by default (returns 404) unless `DEBUG_IP_ROUTE=true` is explicitly configured; never returns headers, cookies, or secrets.
 - **Dependency Pinning:** Reproducible dependencies pinned in `requirements.txt` (`cloudinary==1.46.0`, `requests==2.33.1`, `resend==2.42.0`).
-- **Test Coverage:** Full test suite of 58 automated tests passing in `tests/`.
+- **Test Coverage:** Full test suite of 60 automated tests passing in `tests/`.

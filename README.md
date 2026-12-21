@@ -53,12 +53,15 @@ PawCare AI is a full-stack machine learning application that detects skin diseas
 ### 🐾 Pet Adoption Portal
 - Admin adds dogs to adoption database
 - Users browse and request adoption
-- NGOs notified and contact adopters directly
+- NGOs notified via Resend email notifications and contact adopters directly
 
 ### 🌍 NGO Locator & Management
 - Map view of nearby verified NGOs, plus live discovery of shelters/vets via OpenStreetMap Overpass
-- Automatic outbreak notifications
+- Automatic outbreak notifications and Resend transactional emails (vet registration/decisions and NGO alerts)
 - Admin-managed verified NGO database
+
+### 🛡️ Frontend Route Guards
+- Protected user, vet, and admin pages (`/ngo-locator`, `/cases`, `/adoption`, `/profile`, `/admin`) are wrapped in `<RequireAuth>` in `App.tsx`, displaying a login/signup prompt to unauthenticated guests instead of blank screens (resolving the prior "three blank routes" issue).
 
 ---
 
@@ -68,7 +71,7 @@ PawCare AI is a full-stack machine learning application that detects skin diseas
 |---|---|---|
 | **Frontend** | React 18 + TypeScript | Vite build, wouter routing, TanStack Query, Tailwind + shadcn/ui, Leaflet maps |
 | **Backend** | Flask (Python) | Blueprint-organized routes, JWT auth (cookie-based), CORS, REST API |
-| **ML Model** | MobileNetV2 ONNX (dual-output: logits + pooled features) | Transfer learning, 6 disease classes, 96.77% test accuracy |
+| **ML Model** | MobileNetV2 ONNX (`pawcare_mobilenetv2_with_features.onnx` + `class_means.npy` & `cov_inv.npy`) | Transfer learning, 6 classes, `T=1.5525`, conf `0.70`, OOD `75.0`; `96.77%` orig / `97.01%` (`n=335`) leak-free |
 | **Database** | Neon Postgres | Persistent, free tier |
 | **Image Storage** | Cloudinary | Persistent cloud storage, free tier — no local disk fallback |
 | **Deployment** | Render + Vercel | Backend on Render, frontend on Vercel (via a rewrite proxy for first-party cookies) |
@@ -202,18 +205,19 @@ Frontend runs at: `http://localhost:5173`
 
 ## 📊 Model Performance
 
-- **Architecture:** MobileNetV2 transfer learning, dual-output ONNX export (class logits + 1280-dim pooled features)
+- **Architecture:** MobileNetV2 transfer learning, dual-output ONNX export (`pawcare_mobilenetv2_with_features.onnx` + `.onnx.data`: class logits + 1280-dim pooled features), paired with `class_means.npy`, `cov_inv.npy`, and `general_imagenet_model.onnx` (ImageNet dog gate)
 - **Dataset:** Kaggle "Dog's Skin Diseases Image Dataset" — 4,315 images across 6 classes, predefined train/valid/test split (3022/860/433)
-- **Test accuracy:** 96.77% (419/433) on the held-out test set, per-class F1 ranging 0.93–0.995
-- **Calibration:** Temperature scaling (T=1.5525), fit via LBFGS on validation logits
-- **Confidence threshold:** 0.70, chosen because test-set accuracy was only ~75% below this threshold vs. 98%+ at/above it
-- **OOD detection:** Mahalanobis distance on pooled features vs. per-class training means (threshold 75.0) — catches inputs the classifier would otherwise confidently mislabel
-- **Inference time:** <100ms per image (ONNX Runtime)
+- **Test accuracy (Original 433-image Kaggle test set):** `96.77%` (`419/433`) raw accuracy; `98.02%` (`397/405`) accepted accuracy (`93.53%` coverage; 4 OOD rejections + 24 confidence rejections)
+- **Test accuracy (Leak-free Kaggle subset, `n=335`):** `97.01%` (`325/335`) raw accuracy (`95.93%` macro F1) after removing `98` test images that had duplicates in train/val; `97.76%` (`305/312`) accepted accuracy (`96.90%` macro F1, `93.13%` coverage; 3 OOD rejections + 20 confidence rejections; per-class raw F1 `0.9143–1.0000`)
+- **Calibration:** Temperature scaling (`T=1.5525`), fit via LBFGS on validation logits
+- **Confidence threshold:** `0.70`, rejecting low-confidence predictions as `unable_to_classify`
+- **OOD detection:** Mahalanobis distance on pooled features vs. `class_means.npy` and `cov_inv.npy` (threshold `75.0`) — catches inputs far from training features as `not_recognized` (HTTP 422)
+- **Inference time:** <100ms per image (ONNX Runtime CPU)
 
 ### Limitations
-- Even at 96.77% accuracy, the model still misclassifies confidently in a minority of cases — vet verification remains the safety net, not a formality
-- Model trained only on the six specific dog skin conditions in the dataset — no independent external validation dataset has been benchmarked yet
-- Not suitable for real-time triage without veterinary oversight
+- **Single validated source:** Kaggle is currently the only validated dataset source; external validation on independent RGB data is still pending.
+- **Dataset leakage & small test slices:** Our dataset audit found 246 train/val/test leakage clusters across the Kaggle set (98 of 433 test images overlapped with train/val), and per-class clean test sizes are small (e.g., `Hypersensitivity` n=17, `Healthy` n=34, `Fungal_infections` n=38, `Dermatitis` n=52).
+- **Clinical boundary:** Even at 97%+ test accuracy, the model still misclassifies in edge cases and is a screening aid only — veterinary verification remains essential.
 
 ---
 
@@ -235,7 +239,7 @@ Frontend runs at: `http://localhost:5173`
 - ✅ Image upload validation: extension allowlist, MIME check, Pillow verification, dimension bounds
 - ✅ Cloudinary-only image storage — no local disk fallback (returns 502 if upload fails, rather than persisting locally)
 - ✅ Pinned production dependencies in `requirements.txt` (`cloudinary==1.46.0`, `requests==2.33.1`, `resend==2.42.0`)
-- ✅ Comprehensive automated test suite: **58 passed tests** in `tests/` covering auth, rate-limiting, uploads, emails, and security regressions
+- ✅ Comprehensive automated test suite: **60 passed tests** in `tests/` covering auth, rate-limiting, uploads, emails, and security regressions
 
 ---
 
@@ -353,11 +357,12 @@ pawcare-frontend/
 
 ## 🚧 Known Limitations
 
-| Issue | Status | Workaround |
+| Issue | Status | Workaround / Resolution |
 |---|---|---|
+| Three blank routes for unauthenticated guests | **Resolved** | Protected routes (`/ngo-locator`, `/cases`, `/adoption`, `/profile`, `/admin`) wrapped with `<RequireAuth>` guard in `App.tsx` |
 | No password reset | Not implemented | Contact admin |
 | No email verification | Not implemented | Manual approval workflow |
-| No independent external validation dataset benchmarked | ML gap | Sourcing plan drafted (Roadmap Steps 11–12), not yet executed |
+| No independent external validation dataset benchmarked | ML gap | Dataset audit complete (`97.01%`, `n=335` leak-free Kaggle); external RGB validation pending |
 | Mobile app not available | Out of scope | Responsive web design works well |
 | Model retraining manual | Not automated | Export vet corrections, retrain in Colab |
 
