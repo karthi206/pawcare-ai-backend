@@ -1,0 +1,419 @@
+{
+  "schema_version": 1,
+  "generated_on": "2026-12-21",
+  "model_version": "v2.0",
+  "model_version_source": "backend/ml.py:MODEL_VERSION",
+  "notes": "Verified from local repo files, ONNX/NumPy metadata, and read-only CPU evaluation. Fields that cannot be verified from the repo or local files are explicitly set to \"unknown\".",
+  "artifacts": [
+    {
+      "filename": "pawcare_mobilenetv2_with_features.onnx",
+      "role": "disease_classifier_graph",
+      "version": "v2.0",
+      "size_bytes": 247600,
+      "sha256": "d95aa88573e5551340ac8717fc9fc9008030ceeeca6794a215d1a37436f8d7c1",
+      "format": "onnx",
+      "ir_version": 10,
+      "opset_import": [
+        {
+          "domain": "ai.onnx",
+          "version": 18
+        }
+      ],
+      "producer_name": "pytorch",
+      "producer_version": "2.11.0+cu128",
+      "external_data_files": [
+        "pawcare_mobilenetv2_with_features.onnx.data"
+      ],
+      "inputs": [
+        {
+          "name": "input",
+          "type": "tensor(float)",
+          "shape": [
+            "batch_size",
+            3,
+            224,
+            224
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "logits",
+          "type": "tensor(float)",
+          "shape": [
+            "batch_size",
+            6
+          ]
+        },
+        {
+          "name": "features",
+          "type": "tensor(float)",
+          "shape": [
+            "batch_size",
+            1280
+          ]
+        }
+      ],
+      "class_order": [
+        "Dermatitis",
+        "Fungal_infections",
+        "Healthy",
+        "Hypersensitivity",
+        "demodicosis",
+        "ringworm"
+      ],
+      "git_commit_added": "f38ec6d3a79a7aef4548db889c83e08de9ec183e",
+      "source_training_script_or_notebook": "unknown (ML v2 Google Colab notebook is not present in this repository; archived scripts/archive/train_model.py produced the retired single-output pawcare_model.onnx)"
+    },
+    {
+      "filename": "pawcare_mobilenetv2_with_features.onnx.data",
+      "role": "disease_classifier_external_weights",
+      "version": "v2.0",
+      "size_bytes": 8912896,
+      "sha256": "c110daf91d18a41084b48759ceeb1725a07e5f22f0de2195cd92ffb8260cc23e",
+      "format": "onnx_external_data",
+      "companion_to": "pawcare_mobilenetv2_with_features.onnx",
+      "combined_size_bytes_with_graph": 9160496,
+      "git_commit_added": "f38ec6d3a79a7aef4548db889c83e08de9ec183e",
+      "source_training_script_or_notebook": "unknown (exported with pawcare_mobilenetv2_with_features.onnx from ML v2 Google Colab notebook not in repo)"
+    },
+    {
+      "filename": "general_imagenet_model.onnx",
+      "role": "dog_detection_gate",
+      "version": "unknown",
+      "size_bytes": 13992283,
+      "sha256": "034d6cebed49f23864bb10894264c41a29404f305943b60b79c82998b046f9ba",
+      "format": "onnx",
+      "ir_version": 7,
+      "opset_import": [
+        {
+          "domain": "ai.onnx",
+          "version": 13
+        }
+      ],
+      "producer_name": "pytorch",
+      "producer_version": "2.11.0",
+      "external_data_files": [],
+      "inputs": [
+        {
+          "name": "input",
+          "type": "tensor(float)",
+          "shape": [
+            "batch_size",
+            3,
+            224,
+            224
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "type": "tensor(float)",
+          "shape": [
+            "batch_size",
+            1000
+          ]
+        }
+      ],
+      "class_order": "ImageNet-1000 index ordering assumed (exact label map file not in repo; dog classes configured as inclusive range 151..268 / Python range(151, 269))",
+      "git_commit_added": "7d4d3807e415e0778fe468e2f3b8f3d07c482c4a",
+      "source_training_script_or_notebook": "unknown (exact backbone architecture, torchvision weight version, and export script are not in this repository)"
+    },
+    {
+      "filename": "class_means.npy",
+      "role": "ood_mahalanobis_class_means",
+      "version": "v2.0",
+      "size_bytes": 30848,
+      "sha256": "19ead4c55cd1605ddc42619bf00566619ba4f1bcab9cdd5e441939a0ca6c60c1",
+      "format": "npy",
+      "shape": [
+        6,
+        1280
+      ],
+      "dtype": "float32",
+      "has_nan": false,
+      "has_inf": false,
+      "class_order": [
+        "Dermatitis",
+        "Fungal_infections",
+        "Healthy",
+        "Hypersensitivity",
+        "demodicosis",
+        "ringworm"
+      ],
+      "git_commit_added": "f38ec6d3a79a7aef4548db889c83e08de9ec183e",
+      "source_training_script_or_notebook": "unknown (fitting split, script, and exact estimator not present in this repository)"
+    },
+    {
+      "filename": "cov_inv.npy",
+      "role": "ood_mahalanobis_inverse_covariance",
+      "version": "v2.0",
+      "size_bytes": 13107328,
+      "sha256": "131faecfd7c31fd1082dec07a34778231c71b77584944e7d4fba0a273b46ce88",
+      "format": "npy",
+      "shape": [
+        1280,
+        1280
+      ],
+      "dtype": "float64",
+      "has_nan": false,
+      "has_inf": false,
+      "git_commit_added": "f38ec6d3a79a7aef4548db889c83e08de9ec183e",
+      "source_training_script_or_notebook": "unknown (fitting split, script, and regularization/shrinkage settings not present in this repository)"
+    }
+  ],
+  "inference_module_informational": {
+    "filename": "cnn_model.py",
+    "size_bytes": 14473,
+    "sha256": "f3ac93b4e5319c61746614daebcc622b26dd42a83479acf4eff9ceb72d9ce54f",
+    "note": "Informational only; excluded from strict artifact verification so comment or refactor edits do not break weight checksum checks."
+  },
+  "preprocessing": {
+    "upload_sanitization": "backend/utils/validation.py:strip_metadata_and_save (EXIF orientation transpose, strip EXIF/GPS metadata, JPEG/WEBP quality 95 or PNG)",
+    "color_mode": "RGB",
+    "resize": {
+      "width": 224,
+      "height": 224,
+      "interpolation": "PIL.Image.BILINEAR"
+    },
+    "scale": "pixel / 255.0 (float32)",
+    "normalize": {
+      "mean": [
+        0.485,
+        0.456,
+        0.406
+      ],
+      "std": [
+        0.229,
+        0.224,
+        0.225
+      ]
+    },
+    "layout": "NCHW (HWC transposed to CHW, batch axis added)",
+    "dtype": "float32",
+    "use_tta_in_production": false
+  },
+  "thresholds": {
+    "dog_gate_class_range_inclusive": [
+      151,
+      268
+    ],
+    "dog_gate_top_k": 5,
+    "dog_gate_min_probability_mass": {
+      "default": 0.05,
+      "env_var": "DOG_GATE_THRESHOLD"
+    },
+    "calibration_temperature": {
+      "default": 1.5525,
+      "env_var": "AI_CALIBRATION_TEMPERATURE",
+      "provenance": "documented in cnn_model.py and RESULTS_REPORT.md as fit via LBFGS on validation logits (NLL 0.2309 -> 0.1893)"
+    },
+    "confidence_threshold": {
+      "default": 0.7,
+      "env_var": "AI_CONFIDENCE_THRESHOLD",
+      "provenance": "documented in RESULTS_REPORT.md as chosen on test split (test leakage noted); validation-only re-derivation scripts/reports exist in backend/ml/evaluation/"
+    },
+    "ood_threshold": {
+      "default": 75.0,
+      "env_var": "AI_OOD_THRESHOLD",
+      "operator": "reject if ood_distance > threshold",
+      "provenance": "documented in RESULTS_REPORT.md as chosen near 99th percentile (74.47) of test split (test leakage noted); validation 99th percentile is 78.71"
+    },
+    "ambiguity_margin": {
+      "default": 0.15,
+      "env_var": null,
+      "operator": "top_confidence - second_confidence < 0.15"
+    }
+  },
+  "dataset": {
+    "name": "Kaggle Dog's Skin Diseases Image Dataset (local directory: data/)",
+    "kaggle_slug_or_url": "unknown",
+    "dataset_version": "unknown",
+    "license": "unknown",
+    "download_date": "unknown",
+    "splits": {
+      "train": {
+        "total": 3022,
+        "per_class": {
+          "Dermatitis": 546,
+          "Fungal_infections": 375,
+          "Healthy": 492,
+          "Hypersensitivity": 230,
+          "demodicosis": 588,
+          "ringworm": 791
+        }
+      },
+      "valid": {
+        "total": 860,
+        "per_class": {
+          "Dermatitis": 175,
+          "Fungal_infections": 97,
+          "Healthy": 139,
+          "Hypersensitivity": 63,
+          "demodicosis": 174,
+          "ringworm": 212
+        }
+      },
+      "test": {
+        "total": 433,
+        "per_class": {
+          "Dermatitis": 66,
+          "Fungal_infections": 54,
+          "Healthy": 69,
+          "Hypersensitivity": 29,
+          "demodicosis": 100,
+          "ringworm": 115
+        }
+      },
+      "test_clean_leak_free_subset": {
+        "total": 335,
+        "excluded_overlapping_train_or_valid": 98,
+        "filter_source": "pawcare_data_audit/duplicate_clusters.csv",
+        "filter_source_sha256": "5919e2d4fa053bd47a61d299a07315bff0cad8afdb196d0c0c0b7276775c4823",
+        "per_class": {
+          "Dermatitis": 52,
+          "Fungal_infections": 38,
+          "Healthy": 34,
+          "Hypersensitivity": 17,
+          "demodicosis": 100,
+          "ringworm": 94
+        },
+        "note": "6 test-only duplicate images across 3 clusters (no train/valid overlap) are retained."
+      }
+    },
+    "known_leakage": "Phase 1 audit (pawcare_data_audit/DATASET_AUDIT_REPORT.md) found 246 duplicate/near-duplicate clusters crossing train/valid/test splits in Kaggle (112 train/test, 89 train/valid, 45 all three).",
+    "external_validation_status": "pending (Mendeley DOI 10.17632/5dbht54kw7.1 v1 audited only; 15/62 labeled images overlap Kaggle)"
+  },
+  "training_reproducibility": {
+    "training_notebook_in_repo": false,
+    "random_seeds": "unknown (not recorded; archived scripts/archive/train_model.py sets no random seed in active code)",
+    "hyperparameters": "unknown for v2.0 production model (archived legacy train_model.py defaults: epochs=15, batch_size=16, lr=0.0003, AdamW weight_decay=1e-4, CosineAnnealingLR, Dropout=0.3)",
+    "pinned_training_dependencies": "unknown (no Colab pip freeze or training lockfile in repo; ONNX producer metadata reports pytorch 2.11.0+cu128 for disease model and pytorch 2.11.0 for dog gate)",
+    "pinned_serving_dependencies_requirements_txt": {
+      "numpy": "2.4.6",
+      "onnxruntime": "1.24.4",
+      "pillow": "12.3.0"
+    },
+    "local_verification_environment": {
+      "python": "3.11.9",
+      "numpy": "2.4.4",
+      "onnxruntime": "1.20.1",
+      "pillow": "12.3.0",
+      "onnx": "1.18.0",
+      "scikit_learn": "1.9.0",
+      "scipy": "1.17.1",
+      "torch": "2.11.0+cpu",
+      "torchvision": "0.26.0+cpu"
+    },
+    "archived_legacy_script": {
+      "path": "scripts/archive/train_model.py",
+      "sha256": "20d22c28a75c77fee9948dfb8fa3bf819f2f615877e0df08673a9253755d1de6",
+      "note": "Legacy single-output pipeline (opset 14, pawcare_model.onnx); does NOT reproduce the deployed dual-output v2.0 model or OOD reference arrays."
+    }
+  },
+  "metrics": {
+    "reported": {
+      "original_test_433": {
+        "raw_accuracy_pct": 96.77,
+        "raw_correct": 419,
+        "raw_total": 433,
+        "raw_macro_f1_pct": 96.21,
+        "ood_rejected": 4,
+        "confidence_rejected": 24,
+        "accepted": 405,
+        "coverage_pct": 93.53,
+        "accepted_accuracy_pct": 98.02,
+        "accepted_correct": 397,
+        "accepted_macro_f1_pct": 97.68,
+        "ood_min": 21.42,
+        "ood_p99": 74.47,
+        "ood_max": 80.56,
+        "source": "pawcare_data_audit/clean_test_eval.md"
+      },
+      "clean_test_335": {
+        "raw_accuracy_pct": 97.01,
+        "raw_correct": 325,
+        "raw_total": 335,
+        "raw_macro_f1_pct": 95.93,
+        "ood_rejected": 3,
+        "confidence_rejected": 20,
+        "accepted": 312,
+        "coverage_pct": 93.13,
+        "accepted_accuracy_pct": 97.76,
+        "accepted_correct": 305,
+        "accepted_macro_f1_pct": 96.9,
+        "ood_min": 21.42,
+        "ood_p99": 74.46,
+        "ood_max": 80.56,
+        "source": "pawcare_data_audit/clean_test_eval.md"
+      },
+      "valid_860": {
+        "nll_t1": 0.2309,
+        "nll_t_prod": 0.1893,
+        "ood_p99": 78.71,
+        "ood_max": 103.13,
+        "source": "backend/model/cnn_model.py and backend/ml/evaluation/RESULTS_REPORT.md"
+      }
+    },
+    "re_verified_2026_12_21_cpu": {
+      "original_test_433": {
+        "raw_accuracy_pct": 96.77,
+        "raw_correct": 419,
+        "raw_total": 433,
+        "raw_macro_f1_pct": 96.21,
+        "ood_rejected": 4,
+        "confidence_rejected": 24,
+        "accepted": 405,
+        "coverage_pct": 93.53,
+        "accepted_accuracy_pct": 98.02,
+        "accepted_correct": 397,
+        "accepted_macro_f1_pct": 97.68,
+        "ood_min": 21.42,
+        "ood_p99": 74.47,
+        "ood_max": 80.56,
+        "nll_t1": 0.1525,
+        "nll_t_prod": 0.1402,
+        "matches_reported": true
+      },
+      "clean_test_335": {
+        "raw_accuracy_pct": 97.01,
+        "raw_correct": 325,
+        "raw_total": 335,
+        "raw_macro_f1_pct": 95.93,
+        "ood_rejected": 3,
+        "confidence_rejected": 20,
+        "accepted": 312,
+        "coverage_pct": 93.13,
+        "accepted_accuracy_pct": 97.76,
+        "accepted_correct": 305,
+        "accepted_macro_f1_pct": 96.9,
+        "ood_min": 21.42,
+        "ood_p99": 74.46,
+        "ood_max": 80.56,
+        "nll_t1": 0.135,
+        "nll_t_prod": 0.1293,
+        "matches_reported": true
+      },
+      "valid_860": {
+        "raw_accuracy_pct": 95.23,
+        "raw_correct": 819,
+        "raw_total": 860,
+        "raw_macro_f1_pct": 94.65,
+        "ood_rejected": 15,
+        "confidence_rejected": 37,
+        "accepted": 808,
+        "coverage_pct": 93.95,
+        "accepted_accuracy_pct": 96.78,
+        "accepted_correct": 782,
+        "accepted_macro_f1_pct": 96.45,
+        "ood_min": 20.32,
+        "ood_p99": 78.71,
+        "ood_max": 103.13,
+        "nll_t1": 0.2309,
+        "nll_t_prod": 0.1893,
+        "matches_reported": true
+      }
+    }
+  }
+}
