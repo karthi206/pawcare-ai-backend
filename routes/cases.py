@@ -125,7 +125,7 @@ def upload():
                 }), 502
 
             valid_user = db.session.get(User, int(user_id)) if user_id else None
-            is_admin_or_vet = bool(valid_user and valid_user.role in ('vet', 'admin'))
+            is_admin_or_vet = require_verified_vet_or_admin() is not None
             try:
                 reported_id = valid_user.id if valid_user else None
 
@@ -217,7 +217,7 @@ def get_cases():
     if not user:
         return jsonify({"error": "unauthorized", "message": "Authentication required."}), 401
 
-    is_admin_or_vet = user.role in ('vet', 'admin')
+    is_admin_or_vet = require_verified_vet_or_admin() is not None
     if is_admin_or_vet:
         cases = Case.query.order_by(Case.created_at.desc()).all()
     else:
@@ -238,7 +238,7 @@ def get_case(case_id):
     if not case:
         return jsonify({"error": "Case not found"}), 404
 
-    is_admin_or_vet = user.role in ('vet', 'admin')
+    is_admin_or_vet = require_verified_vet_or_admin() is not None
     if not is_admin_or_vet and case.reported_by_id != user.id:
         return jsonify({"error": "You don't have access to this case"}), 403
 
