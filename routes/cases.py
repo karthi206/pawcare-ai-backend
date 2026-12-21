@@ -1,10 +1,11 @@
 import os
+import re
 import uuid
 import hashlib
 import logging
 from urllib.parse import urlparse
 
-from flask import Blueprint, request, jsonify, send_from_directory, redirect, abort
+from flask import Blueprint, request, jsonify, send_from_directory, redirect, abort, make_response
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from werkzeug.utils import secure_filename
 import cloudinary.uploader
@@ -21,6 +22,44 @@ from extensions import limiter
 
 cases_bp = Blueprint('cases', __name__)
 logger = logging.getLogger(__name__)
+
+_PUBLIC_LOCATION_SEGMENT_RE = re.compile(r"^[A-Za-z][A-Za-z\s.'-]{0,58}[A-Za-z.]$")
+_PRECISE_LOCATION_KEYWORDS_RE = re.compile(
+    r"\b("
+    r"road|rd|street|st|avenue|ave|lane|ln|boulevard|blvd|drive|dr|way|"
+    r"highway|hwy|cross|main|marg|path|plaza|square|circle|junction|"
+    r"near|opp|opposite|behind|beside|next|front|"
+    r"flat|apt|apartment|house|home|door|plot|floor|building|bldg|tower|"
+    r"complex|villa|residency|enclave|hospital|clinic|school|college|"
+    r"temple|church|mosque|mall|market|station|stop|gate|park|bridge|colony"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _to_public_location_name(raw_name):
+    """Reduce a location string to a coarse city/area label for public callers.
+
+    Returns None when the string cannot be reliably reduced without risking
+    street, landmark, coordinate, or free-text address disclosure.
+    """
+    if not isinstance(raw_name, str):
+        return None
+
+    parts = [p.strip() for p in raw_name.split(",") if p.strip()]
+    if len(parts) < 2 or len(parts) > 4:
+        return None
+
+    candidate_parts = parts[-2:]
+    for seg in candidate_parts:
+        if any(ch.isdigit() for ch in seg):
+            return None
+        if not _PUBLIC_LOCATION_SEGMENT_RE.match(seg):
+            return None
+        if _PRECISE_LOCATION_KEYWORDS_RE.search(seg):
+            return None
+
+    return f"{candidate_parts[0]}, {candidate_parts[1]}"
 
 @cases_bp.route('/upload', methods=['POST'])
 @cases_bp.route('/api/upload', methods=['POST'])
@@ -249,15 +288,47 @@ def get_case(case_id):
 @cases_bp.route('/api/clusters', methods=['GET'])
 @jwt_required(optional=True)
 def get_clusters():
+    is_privileged = require_verified_vet_or_admin() is not None
     all_cases = Case.query.all()
     cases_as_dicts = [c.to_dict() for c in all_cases]
     clusters = detect_clusters(cases_as_dicts)
-    for cl in clusters:
-        if not cl.get("location_name") and cl.get("center_lat") and cl.get("center_lon"):
-            resolved = resolve_coordinates_to_address(cl["center_lat"], cl["center_lon"])
-            if resolved:
-                cl["location_name"] = resolved
-    return jsonify(clusters)
+
+    if is_privileged:
+        for cl in clusters:
+            if not cl.get("location_name") and cl.get("center_lat") is not None and cl.get("center_lon") is not None:
+                resolved = resolve_coordinates_to_address(cl["center_lat"], cl["center_lon"])
+                if resolved:
+                    cl["location_name"] = resolved
+        response_data = clusters
+    else:
+        response_data = []
+        for cl in clusters:
+            rounded_lat = round(cl["center_lat"], 2) if cl.get("center_lat") is not None else None
+            rounded_lon = round(cl["center_lon"], 2) if cl.get("center_lon") is not None else None
+            public_cluster = {
+                "disease": cl["disease"],
+                "case_count": cl["case_count"],
+                "center_lat": rounded_lat,
+                "center_lon": rounded_lon,
+                "weighted_score": cl["weighted_score"],
+                "vet_confirmed_count": cl["vet_confirmed_count"],
+                "cluster_type": cl["cluster_type"],
+                "title": cl["title"],
+                "confidence_level": cl["confidence_level"],
+            }
+            raw_location = cl.get("location_name")
+            if not raw_location and rounded_lat is not None and rounded_lon is not None:
+                raw_location = resolve_coordinates_to_address(rounded_lat, rounded_lon)
+            coarse_location = _to_public_location_name(raw_location)
+            if coarse_location:
+                public_cluster["location_name"] = coarse_location
+            response_data.append(public_cluster)
+
+    resp = make_response(jsonify(response_data))
+    resp.headers["Cache-Control"] = "private, no-store"
+    resp.vary.add("Cookie")
+    resp.vary.add("Authorization")
+    return resp
 
 
 @cases_bp.route('/cases/<int:case_id>/status', methods=['PATCH'])
