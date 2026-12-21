@@ -2,199 +2,33 @@ import os
 import sys
 import threading
 
+import click
+import cloudinary
 from flask import Flask, jsonify, make_response
 from flask_cors import CORS
-from werkzeug.middleware.proxy_fix import ProxyFix
-from jwt.exceptions import (
-    PyJWTError, InvalidTokenError, ExpiredSignatureError, DecodeError,
-)
 from flask_jwt_extended.exceptions import (
-    JWTExtendedException, CSRFError, NoAuthorizationError, InvalidHeaderError,
-    InvalidQueryParamError, JWTDecodeError, RevokedTokenError,
-    FreshTokenRequired, UserLookupError, WrongTokenError,
+    CSRFError,
+    FreshTokenRequired,
+    InvalidHeaderError,
+    InvalidQueryParamError,
+    JWTDecodeError,
+    JWTExtendedException,
+    NoAuthorizationError,
+    RevokedTokenError,
+    UserLookupError,
+    WrongTokenError,
 )
+from jwt.exceptions import (
+    DecodeError,
+    ExpiredSignatureError,
+    InvalidTokenError,
+    PyJWTError,
+)
+from werkzeug.middleware.proxy_fix import ProxyFix
 
-from config import Config, require_jwt_secret, require_database_url, UPLOAD_FOLDER
+from config import Config, UPLOAD_FOLDER, require_database_url, require_jwt_secret
 from extensions import db, jwt, limiter
 from models import TokenBlocklist
-
-# config.py loads .env as soon as it's imported (see the top of that file),
-# so by the time we get here Config's env-backed values are already correct.
-require_jwt_secret()
-require_database_url()
-
-import cloudinary  # noqa: E402
-
-cloudinary.config(
-    cloud_name=os.environ.get('CLOUDINARY_CLOUD_NAME'),
-    api_key=os.environ.get('CLOUDINARY_API_KEY'),
-    api_secret=os.environ.get('CLOUDINARY_API_SECRET')
-)
-
-app = Flask(__name__)
-app.config.from_object(Config)
-
-# --- Reverse-proxy IP fix ---------------------------------------------------
-# Vercel and Render both sit in front of Flask, so request.remote_addr is the
-# proxy's address.  ProxyFix reads the X-Forwarded-For chain and sets
-# request.remote_addr to the real client IP.
-#
-# TRUST_PROXY_HOPS controls how many rightmost XFF entries to trust (i.e. how
-# many reverse-proxy hops sit between the internet and this process).  Default
-# is 1 (one hop = one Vercel/Render edge).  Set to 0 only in bare-metal local
-# dev where there is *no* proxy in front of Flask.
-#
-# An attacker can prepend arbitrary IPs to X-Forwarded-For, but werkzeug only
-# strips the *rightmost* `x_for` entries (added by trusted proxies), so a
-# spoofed left-hand entry is treated as the real client IP and still gets its
-# own rate-limit bucket — it does NOT bypass the limit.
-_raw_hops = os.environ.get('TRUST_PROXY_HOPS', '1')
-try:
-    _hops = int(_raw_hops)
-    if _hops < 0:
-        raise ValueError("must be non-negative")
-except (ValueError, TypeError) as _err:
-    raise RuntimeError(
-        f"TRUST_PROXY_HOPS='{_raw_hops}' is invalid: {_err}. "
-        "Set it to a non-negative integer (default 1 for Vercel/Render)."
-    ) from _err
-
-app.wsgi_app = ProxyFix(app.wsgi_app, x_for=_hops, x_proto=1, x_host=1)
-
-CORS(app, origins=Config.CORS_ORIGINS, supports_credentials=True)
-
-db.init_app(app)
-jwt.init_app(app)
-limiter.init_app(app)
-
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-
-
-# --- JWT loader callbacks: structured JSON instead of 500 crashes ---------
-@jwt.unauthorized_loader
-def custom_unauthorized_response(err_str):
-    return jsonify({"error": "unauthorized", "message": err_str or "Missing or invalid authorization token."}), 401
-
-
-@jwt.invalid_token_loader
-def custom_invalid_token_response(err_str):
-    return jsonify({"error": "invalid_token", "message": err_str or "Invalid token."}), 401
-
-
-@jwt.expired_token_loader
-def custom_expired_token_response(jwt_header=None, jwt_payload=None):
-    return jsonify({"error": "token_expired", "message": "Session expired. Please log in again."}), 401
-
-
-@jwt.needs_fresh_token_loader
-def custom_needs_fresh_token_response(jwt_header=None, jwt_payload=None):
-    return jsonify({"error": "fresh_token_required", "message": "Fresh token required. Please log in again."}), 401
-
-
-@jwt.token_in_blocklist_loader
-def check_if_token_is_revoked(jwt_header, jwt_payload):
-    jti = jwt_payload.get("jti")
-    if not jti:
-        return True
-    try:
-        token = db.session.query(TokenBlocklist.id).filter_by(jti=jti).scalar()
-        return token is not None
-    except Exception as exc:
-        app.logger.error("Database check failed in token_in_blocklist_loader; failing closed: %s", exc)
-        return True
-
-
-@jwt.revoked_token_loader
-def custom_revoked_token_response(jwt_header=None, jwt_payload=None):
-    return jsonify({"error": "token_revoked", "message": "Token has been revoked. Please log in again."}), 401
-
-
-@jwt.token_verification_failed_loader
-def custom_token_verification_failed_response(jwt_header=None, jwt_payload=None):
-    return jsonify({"error": "token_verification_failed", "message": "User claims verification failed."}), 400
-
-
-@jwt.user_lookup_error_loader
-def custom_user_lookup_error_response(jwt_header=None, jwt_payload=None):
-    return jsonify({"error": "user_lookup_failed", "message": "User associated with token not found."}), 401
-
-
-# --- Global exception handlers for JWT / PyJWT / CSRF errors --------------
-@app.errorhandler(ExpiredSignatureError)
-def handle_expired_signature_error(e):
-    return jsonify({"error": "token_expired", "message": "Session expired. Please log in again."}), 401
-
-
-@app.errorhandler(CSRFError)
-def handle_csrf_error(e):
-    return jsonify({"error": "csrf_error", "message": str(e) or "CSRF token validation failed."}), 401
-
-
-@app.errorhandler(NoAuthorizationError)
-def handle_no_authorization_error(e):
-    return jsonify({"error": "unauthorized", "message": str(e) or "Authorization required."}), 401
-
-
-@app.errorhandler(InvalidTokenError)
-@app.errorhandler(DecodeError)
-@app.errorhandler(JWTDecodeError)
-@app.errorhandler(InvalidHeaderError)
-@app.errorhandler(InvalidQueryParamError)
-@app.errorhandler(WrongTokenError)
-def handle_invalid_token_error(e):
-    return jsonify({"error": "invalid_token", "message": str(e) or "Invalid token."}), 401
-
-
-@app.errorhandler(RevokedTokenError)
-def handle_revoked_token_error(e):
-    return jsonify({"error": "token_revoked", "message": "Token has been revoked. Please log in again."}), 401
-
-
-@app.errorhandler(FreshTokenRequired)
-def handle_fresh_token_error(e):
-    return jsonify({"error": "fresh_token_required", "message": "Fresh token required. Please log in again."}), 401
-
-
-@app.errorhandler(UserLookupError)
-def handle_user_lookup_error(e):
-    return jsonify({"error": "user_lookup_failed", "message": str(e) or "User lookup failed."}), 401
-
-
-@app.errorhandler(JWTExtendedException)
-def handle_jwt_extended_exception(e):
-    return jsonify({"error": "invalid_token", "message": str(e) or "Token validation failed."}), 401
-
-
-@app.errorhandler(PyJWTError)
-def handle_pyjwt_error(e):
-    return jsonify({"error": "invalid_token", "message": str(e) or "Token decoding failed."}), 401
-
-
-@app.errorhandler(500)
-def handle_500_error(error):
-    return jsonify({"error": "internal_server_error", "message": "An internal server error occurred."}), 500
-
-
-# --- Blueprints -------------------------------------------------------------
-from routes.auth import auth_bp    # noqa: E402
-from routes.cases import cases_bp  # noqa: E402
-from routes.ngos import ngos_bp    # noqa: E402
-from routes.pets import pets_bp    # noqa: E402
-from routes.admin import admin_bp  # noqa: E402
-from routes.geocode import geocode_bp  # noqa: E402
-
-app.register_blueprint(auth_bp)
-app.register_blueprint(cases_bp)
-app.register_blueprint(ngos_bp)
-app.register_blueprint(pets_bp)
-app.register_blueprint(admin_bp)
-app.register_blueprint(geocode_bp)
-
-
-@app.route('/')
-def home():
-    return "PawCare AI backend is running!"
-
 
 _READINESS_DB_TIMEOUT_SECONDS = 2.0
 
@@ -205,14 +39,14 @@ def _no_store_json(payload, status_code):
     return resp
 
 
-def _is_database_ready(timeout_seconds=None):
+def _is_database_ready(logger, timeout_seconds=None):
     if timeout_seconds is None:
         timeout_seconds = _READINESS_DB_TIMEOUT_SECONDS
     try:
         engine = db.engine
         is_postgres = engine.dialect.name == "postgresql"
     except Exception as exc:
-        app.logger.warning("Readiness DB engine check failed: %s", exc.__class__.__name__)
+        logger.warning("Readiness DB engine check failed: %s", exc.__class__.__name__)
         return False
 
     result = {"ok": False}
@@ -227,22 +61,22 @@ def _is_database_ready(timeout_seconds=None):
                 conn.rollback()
             result["ok"] = True
         except Exception as exc:
-            app.logger.warning("Readiness DB ping failed: %s", exc.__class__.__name__)
+            logger.warning("Readiness DB ping failed: %s", exc.__class__.__name__)
         finally:
             done.set()
 
     worker = threading.Thread(target=_ping, daemon=True)
     worker.start()
     if not done.wait(timeout=timeout_seconds):
-        app.logger.warning("Readiness DB ping timed out")
+        logger.warning("Readiness DB ping timed out")
         return False
     return result["ok"]
 
 
-def _are_models_ready():
+def _are_models_ready(logger):
     ml_mod = sys.modules.get("ml")
     if ml_mod is None:
-        app.logger.warning("Readiness model check failed: module not loaded")
+        logger.warning("Readiness model check failed: module not loaded")
         return False
     try:
         disease_model = getattr(ml_mod, "model", None)
@@ -261,32 +95,188 @@ def _are_models_ready():
             return False
         return True
     except Exception as exc:
-        app.logger.warning("Readiness model check failed: %s", exc.__class__.__name__)
+        logger.warning("Readiness model check failed: %s", exc.__class__.__name__)
         return False
 
 
-@app.route('/health', methods=['GET'])
-@app.route('/api/health', methods=['GET'])
-@limiter.exempt
-def health():
-    return _no_store_json({"status": "ok"}, 200)
+def create_app(test_config=None):
+    """Build and configure the Flask app without database or seeding side effects."""
+    if test_config is None:
+        require_jwt_secret()
+        require_database_url()
+
+    cloudinary.config(
+        cloud_name=os.environ.get("CLOUDINARY_CLOUD_NAME"),
+        api_key=os.environ.get("CLOUDINARY_API_KEY"),
+        api_secret=os.environ.get("CLOUDINARY_API_SECRET"),
+    )
+
+    flask_app = Flask(__name__)
+    flask_app.config.from_object(Config)
+    if test_config:
+        flask_app.config.update(test_config)
+        if not flask_app.config.get("JWT_SECRET_KEY"):
+            raise RuntimeError("JWT_SECRET_KEY is not set.")
+        if not flask_app.config.get("SQLALCHEMY_DATABASE_URI"):
+            raise RuntimeError("DATABASE_URL is not set.")
+
+    # Reverse-proxy IP fix (Vercel/Render)
+    raw_hops = os.environ.get("TRUST_PROXY_HOPS", "1")
+    try:
+        hops = int(raw_hops)
+        if hops < 0:
+            raise ValueError("must be non-negative")
+    except (ValueError, TypeError) as err:
+        raise RuntimeError(
+            f"TRUST_PROXY_HOPS='{raw_hops}' is invalid: {err}. "
+            "Set it to a non-negative integer (default 1 for Vercel/Render)."
+        ) from err
+
+    flask_app.wsgi_app = ProxyFix(flask_app.wsgi_app, x_for=hops, x_proto=1, x_host=1)
+
+    CORS(flask_app, origins=flask_app.config["CORS_ORIGINS"], supports_credentials=True)
+
+    db.init_app(flask_app)
+    jwt.init_app(flask_app)
+    limiter.init_app(flask_app)
+
+    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+    # --- JWT loader callbacks ---
+    @jwt.unauthorized_loader
+    def custom_unauthorized_response(err_str):
+        return jsonify({"error": "unauthorized", "message": err_str or "Missing or invalid authorization token."}), 401
+
+    @jwt.invalid_token_loader
+    def custom_invalid_token_response(err_str):
+        return jsonify({"error": "invalid_token", "message": err_str or "Invalid token."}), 401
+
+    @jwt.expired_token_loader
+    def custom_expired_token_response(jwt_header=None, jwt_payload=None):
+        return jsonify({"error": "token_expired", "message": "Session expired. Please log in again."}), 401
+
+    @jwt.needs_fresh_token_loader
+    def custom_needs_fresh_token_response(jwt_header=None, jwt_payload=None):
+        return jsonify({"error": "fresh_token_required", "message": "Fresh token required. Please log in again."}), 401
+
+    @jwt.token_in_blocklist_loader
+    def check_if_token_is_revoked(jwt_header, jwt_payload):
+        jti = jwt_payload.get("jti")
+        if not jti:
+            return True
+        try:
+            token = db.session.query(TokenBlocklist.id).filter_by(jti=jti).scalar()
+            return token is not None
+        except Exception as exc:
+            flask_app.logger.error("Database check failed in token_in_blocklist_loader; failing closed: %s", exc)
+            return True
+
+    @jwt.revoked_token_loader
+    def custom_revoked_token_response(jwt_header=None, jwt_payload=None):
+        return jsonify({"error": "token_revoked", "message": "Token has been revoked. Please log in again."}), 401
+
+    @jwt.token_verification_failed_loader
+    def custom_token_verification_failed_response(jwt_header=None, jwt_payload=None):
+        return jsonify({"error": "token_verification_failed", "message": "User claims verification failed."}), 400
+
+    @jwt.user_lookup_error_loader
+    def custom_user_lookup_error_response(jwt_header=None, jwt_payload=None):
+        return jsonify({"error": "user_lookup_failed", "message": "User associated with token not found."}), 401
+
+    # --- Global exception handlers ---
+    @flask_app.errorhandler(ExpiredSignatureError)
+    def handle_expired_signature_error(e):
+        return jsonify({"error": "token_expired", "message": "Session expired. Please log in again."}), 401
+
+    @flask_app.errorhandler(CSRFError)
+    def handle_csrf_error(e):
+        return jsonify({"error": "csrf_error", "message": str(e) or "CSRF token validation failed."}), 401
+
+    @flask_app.errorhandler(NoAuthorizationError)
+    def handle_no_authorization_error(e):
+        return jsonify({"error": "unauthorized", "message": str(e) or "Authorization required."}), 401
+
+    @flask_app.errorhandler(InvalidTokenError)
+    @flask_app.errorhandler(DecodeError)
+    @flask_app.errorhandler(JWTDecodeError)
+    @flask_app.errorhandler(InvalidHeaderError)
+    @flask_app.errorhandler(InvalidQueryParamError)
+    @flask_app.errorhandler(WrongTokenError)
+    def handle_invalid_token_error(e):
+        return jsonify({"error": "invalid_token", "message": str(e) or "Invalid token."}), 401
+
+    @flask_app.errorhandler(RevokedTokenError)
+    def handle_revoked_token_error(e):
+        return jsonify({"error": "token_revoked", "message": "Token has been revoked. Please log in again."}), 401
+
+    @flask_app.errorhandler(FreshTokenRequired)
+    def handle_fresh_token_error(e):
+        return jsonify({"error": "fresh_token_required", "message": "Fresh token required. Please log in again."}), 401
+
+    @flask_app.errorhandler(UserLookupError)
+    def handle_user_lookup_error(e):
+        return jsonify({"error": "user_lookup_failed", "message": str(e) or "User lookup failed."}), 401
+
+    @flask_app.errorhandler(JWTExtendedException)
+    def handle_jwt_extended_exception(e):
+        return jsonify({"error": "invalid_token", "message": str(e) or "Token validation failed."}), 401
+
+    @flask_app.errorhandler(PyJWTError)
+    def handle_pyjwt_error(e):
+        return jsonify({"error": "invalid_token", "message": str(e) or "Token decoding failed."}), 401
+
+    @flask_app.errorhandler(500)
+    def handle_500_error(error):
+        return jsonify({"error": "internal_server_error", "message": "An internal server error occurred."}), 500
+
+    # --- Blueprints ---
+    from routes.admin import admin_bp
+    from routes.auth import auth_bp
+    from routes.cases import cases_bp
+    from routes.geocode import geocode_bp
+    from routes.ngos import ngos_bp
+    from routes.pets import pets_bp
+
+    flask_app.register_blueprint(auth_bp)
+    flask_app.register_blueprint(cases_bp)
+    flask_app.register_blueprint(ngos_bp)
+    flask_app.register_blueprint(pets_bp)
+    flask_app.register_blueprint(admin_bp)
+    flask_app.register_blueprint(geocode_bp)
+
+    @flask_app.route("/")
+    def home():
+        return "PawCare AI backend is running!"
+
+    @flask_app.route("/health", methods=["GET"])
+    @flask_app.route("/api/health", methods=["GET"])
+    @limiter.exempt
+    def health():
+        return _no_store_json({"status": "ok"}, 200)
+
+    @flask_app.route("/ready", methods=["GET"])
+    @flask_app.route("/api/ready", methods=["GET"])
+    @limiter.exempt
+    def ready():
+        if _is_database_ready(flask_app.logger) and _are_models_ready(flask_app.logger):
+            return _no_store_json({"status": "ready"}, 200)
+        return _no_store_json({"status": "unavailable"}, 503)
+
+    # --- Explicit CLI commands (no automatic DB writes or seeding at startup) ---
+    @flask_app.cli.command("seed-admin")
+    def seed_admin_command():
+        """Idempotently create or synchronize the fixed admin account from env."""
+        from startup import seed_fixed_admin
+
+        action = seed_fixed_admin(db)
+        click.echo(f"Admin account {action}.")
+
+    return flask_app
 
 
-@app.route('/ready', methods=['GET'])
-@app.route('/api/ready', methods=['GET'])
-@limiter.exempt
-def ready():
-    if _is_database_ready() and _are_models_ready():
-        return _no_store_json({"status": "ready"}, 200)
-    return _no_store_json({"status": "unavailable"}, 503)
+# Gunicorn entry point (app:app). Does not create tables, migrate, or seed users.
+app = create_app()
 
 
-with app.app_context():
-    from startup import run_startup_migrations, seed_fixed_admin
-    db.create_all()
-    run_startup_migrations(db)
-    seed_fixed_admin(db)
-
-
-if __name__ == '__main__':
+if __name__ == "__main__":
     app.run(debug=True)
