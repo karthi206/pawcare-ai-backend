@@ -1,6 +1,8 @@
 import os
+import sys
+import threading
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, make_response
 from flask_cors import CORS
 from werkzeug.middleware.proxy_fix import ProxyFix
 from jwt.exceptions import (
@@ -192,6 +194,91 @@ app.register_blueprint(geocode_bp)
 @app.route('/')
 def home():
     return "PawCare AI backend is running!"
+
+
+_READINESS_DB_TIMEOUT_SECONDS = 2.0
+
+
+def _no_store_json(payload, status_code):
+    resp = make_response(jsonify(payload), status_code)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def _is_database_ready(timeout_seconds=None):
+    if timeout_seconds is None:
+        timeout_seconds = _READINESS_DB_TIMEOUT_SECONDS
+    try:
+        engine = db.engine
+        is_postgres = engine.dialect.name == "postgresql"
+    except Exception as exc:
+        app.logger.warning("Readiness DB engine check failed: %s", exc.__class__.__name__)
+        return False
+
+    result = {"ok": False}
+    done = threading.Event()
+
+    def _ping():
+        try:
+            with engine.connect() as conn:
+                if is_postgres:
+                    conn.execute(db.text("SET LOCAL statement_timeout = 2000"))
+                conn.execute(db.text("SELECT 1"))
+                conn.rollback()
+            result["ok"] = True
+        except Exception as exc:
+            app.logger.warning("Readiness DB ping failed: %s", exc.__class__.__name__)
+        finally:
+            done.set()
+
+    worker = threading.Thread(target=_ping, daemon=True)
+    worker.start()
+    if not done.wait(timeout=timeout_seconds):
+        app.logger.warning("Readiness DB ping timed out")
+        return False
+    return result["ok"]
+
+
+def _are_models_ready():
+    ml_mod = sys.modules.get("ml")
+    if ml_mod is None:
+        app.logger.warning("Readiness model check failed: module not loaded")
+        return False
+    try:
+        disease_model = getattr(ml_mod, "model", None)
+        general_model = getattr(ml_mod, "general_model", None)
+        class_means = getattr(ml_mod, "class_means", None)
+        cov_inv = getattr(ml_mod, "cov_inv", None)
+        if disease_model is None or general_model is None:
+            return False
+        if not disease_model.get_inputs() or not disease_model.get_outputs():
+            return False
+        if not general_model.get_inputs() or not general_model.get_outputs():
+            return False
+        if class_means is None or cov_inv is None:
+            return False
+        if getattr(class_means, "size", 0) == 0 or getattr(cov_inv, "size", 0) == 0:
+            return False
+        return True
+    except Exception as exc:
+        app.logger.warning("Readiness model check failed: %s", exc.__class__.__name__)
+        return False
+
+
+@app.route('/health', methods=['GET'])
+@app.route('/api/health', methods=['GET'])
+@limiter.exempt
+def health():
+    return _no_store_json({"status": "ok"}, 200)
+
+
+@app.route('/ready', methods=['GET'])
+@app.route('/api/ready', methods=['GET'])
+@limiter.exempt
+def ready():
+    if _is_database_ready() and _are_models_ready():
+        return _no_store_json({"status": "ready"}, 200)
+    return _no_store_json({"status": "unavailable"}, 503)
 
 
 with app.app_context():
