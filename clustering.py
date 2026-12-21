@@ -172,7 +172,9 @@ def detect_clusters(cases, radius_km=RADIUS_KM, time_window_days=TIME_WINDOW_DAY
             center_lat = sum(p['lat'] for p in group) / len(group)
             center_lon = sum(p['lon'] for p in group) / len(group)
             vet_confirmed_count = sum(1 for p in group if p['is_vet_confirmed'])
-            is_confirmed = vet_confirmed_count > 0
+            distinct_confirmed_ids = {p['id'] for p in group if p['is_vet_confirmed'] and p.get('id') is not None}
+            distinct_confirmed_count = len(distinct_confirmed_ids) if distinct_confirmed_ids else vet_confirmed_count
+            is_confirmed = distinct_confirmed_count >= 2
             cluster_type = "confirmed_outbreak" if is_confirmed else "possible_cluster"
             title = f"Confirmed {label} Outbreak" if is_confirmed else f"Possible {label} Cluster"
             confidence_level = "high" if is_confirmed else ("moderate" if weighted_score >= 2.5 else "low")

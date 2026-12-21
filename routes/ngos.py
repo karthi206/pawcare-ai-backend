@@ -8,7 +8,7 @@ from flask_jwt_extended import jwt_required
 
 from extensions import db, limiter
 from models import NGO, NGONotification
-from utils.geo import haversine_distance
+from utils.geo import haversine_distance, validate_coordinates
 from services.osm import get_live_nearby_places
 from helpers import require_admin
 from email_service import send_ngo_notification_email  
@@ -35,31 +35,11 @@ def get_nearby_ngos():
     lng_raw = request.args.get('lng')
     radius_raw = request.args.get('radius_km')
 
-    if lat_raw is None or lng_raw is None:
+    lat, lng, coord_err = validate_coordinates(lat_raw, lng_raw, required=True)
+    if coord_err:
         return jsonify({
             "error": "invalid_parameters",
-            "message": "Valid lat and lng query parameters are required"
-        }), 400
-
-    try:
-        lat = float(lat_raw)
-        lng = float(lng_raw)
-    except (ValueError, TypeError):
-        return jsonify({
-            "error": "invalid_parameters",
-            "message": "Valid lat and lng query parameters are required"
-        }), 400
-
-    if math.isnan(lat) or math.isinf(lat) or not (-90.0 <= lat <= 90.0):
-        return jsonify({
-            "error": "invalid_parameters",
-            "message": "Valid lat and lng query parameters are required"
-        }), 400
-
-    if math.isnan(lng) or math.isinf(lng) or not (-180.0 <= lng <= 180.0):
-        return jsonify({
-            "error": "invalid_parameters",
-            "message": "Valid lat and lng query parameters are required"
+            "message": coord_err
         }), 400
 
     radius_km = 50.0
@@ -106,31 +86,11 @@ def get_live_nearby_ngos():
     lng_raw = request.args.get('lng')
     radius_raw = request.args.get('radius_km')
 
-    if lat_raw is None or lng_raw is None:
+    lat, lng, coord_err = validate_coordinates(lat_raw, lng_raw, required=True)
+    if coord_err:
         return jsonify({
             "error": "invalid_parameters",
-            "message": "Valid lat and lng query parameters are required"
-        }), 400
-
-    try:
-        lat = float(lat_raw)
-        lng = float(lng_raw)
-    except (ValueError, TypeError):
-        return jsonify({
-            "error": "invalid_parameters",
-            "message": "Valid lat and lng query parameters are required"
-        }), 400
-
-    if math.isnan(lat) or math.isinf(lat) or not (-90.0 <= lat <= 90.0):
-        return jsonify({
-            "error": "invalid_parameters",
-            "message": "Valid lat and lng query parameters are required"
-        }), 400
-
-    if math.isnan(lng) or math.isinf(lng) or not (-180.0 <= lng <= 180.0):
-        return jsonify({
-            "error": "invalid_parameters",
-            "message": "Valid lat and lng query parameters are required"
+            "message": coord_err
         }), 400
 
     radius_km = 50.0
@@ -186,20 +146,9 @@ def create_ngo():
     else:
         email = None
 
-    if lat_raw is None or lng_raw is None:
-        return jsonify({"error": "invalid_input", "message": "Latitude and Longitude are required"}), 400
-
-    try:
-        lat = float(lat_raw)
-        lng = float(lng_raw)
-    except (ValueError, TypeError):
-        return jsonify({"error": "invalid_input", "message": "Latitude and Longitude must be valid numbers"}), 400
-
-    if math.isnan(lat) or math.isinf(lat) or not (-90.0 <= lat <= 90.0):
-        return jsonify({"error": "invalid_input", "message": "Latitude must be between -90 and 90"}), 400
-
-    if math.isnan(lng) or math.isinf(lng) or not (-180.0 <= lng <= 180.0):
-        return jsonify({"error": "invalid_input", "message": "Longitude must be between -180 and 180"}), 400
+    lat, lng, coord_err = validate_coordinates(lat_raw, lng_raw, required=True)
+    if coord_err:
+        return jsonify({"error": "invalid_input", "message": coord_err}), 400
 
     new_ngo = NGO(name=name, phone=phone, email=email, address=address, lat=lat, lng=lng)
     db.session.add(new_ngo)

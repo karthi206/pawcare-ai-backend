@@ -17,6 +17,7 @@ from models import Case, User
 from clustering import detect_clusters
 from config import UPLOAD_FOLDER
 from ml import model, general_model, class_means, cov_inv, predict_image, is_likely_dog, MODEL_VERSION
+from utils.geo import parse_location_coordinates, validate_coordinates
 from utils.validation import validate_image_file, strip_metadata_and_save
 from utils.case_media import (
     CASE_IMAGE_URL_TTL_SECONDS,
@@ -114,29 +115,20 @@ def upload():
         location = (request.form.get('location') or '').strip() or None
         lat_raw = request.form.get('latitude')
         lng_raw = request.form.get('longitude')
-        case_lat = None
-        case_lng = None
-        if lat_raw and lng_raw:
-            try:
-                case_lat = float(lat_raw)
-                case_lng = float(lng_raw)
-            except (ValueError, TypeError):
-                pass
+        case_lat, case_lng, coord_err = validate_coordinates(lat_raw, lng_raw, required=False)
+        if coord_err:
+            return jsonify({"error": "invalid_coordinates", "message": coord_err}), 400
 
-        if (case_lat is None or case_lng is None) and location:
-            parts = location.split(',')
-            if len(parts) == 2:
-                try:
-                    parsed_lat = float(parts[0].strip())
-                    parsed_lng = float(parts[1].strip())
-                    if -90.0 <= parsed_lat <= 90.0 and -180.0 <= parsed_lng <= 180.0:
-                        case_lat = parsed_lat
-                        case_lng = parsed_lng
-                        wording_addr = resolve_coordinates_to_address(case_lat, case_lng)
-                        if wording_addr:
-                            location = wording_addr
-                except (ValueError, TypeError):
-                    pass
+        if location:
+            loc_lat, loc_lng, loc_err = parse_location_coordinates(location)
+            if loc_err:
+                return jsonify({"error": "invalid_coordinates", "message": loc_err}), 400
+            if loc_lat is not None and loc_lng is not None and case_lat is None and case_lng is None:
+                case_lat = loc_lat
+                case_lng = loc_lng
+                wording_addr = resolve_coordinates_to_address(case_lat, case_lng)
+                if wording_addr:
+                    location = wording_addr
 
         if not location and case_lat is not None and case_lng is not None:
             location = resolve_coordinates_to_address(case_lat, case_lng)
