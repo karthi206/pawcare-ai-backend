@@ -62,7 +62,7 @@ def test_upload_possible_condition_logged_in_saves_case(client, valid_jpeg_bytes
 
     with patch('routes.cases.is_likely_dog', return_value=True), \
          patch('routes.cases.predict_image', return_value=fake_result), \
-         patch('cloudinary.uploader.upload', return_value={'secure_url': 'https://fake.example/img.jpg'}):
+         patch('cloudinary.uploader.upload', return_value={'public_id': 'pawcare/cases/img1', 'format': 'jpg'}):
         resp = client.post('/upload', data={
             'image': (BytesIO(valid_jpeg_bytes), 'test.jpg'),
         }, content_type='multipart/form-data', headers={'X-CSRF-TOKEN': csrf_token})
@@ -121,7 +121,7 @@ def test_case_traceability_saved_and_gated_by_role(client, valid_jpeg_bytes, mak
     fake_result = _fake_result("possible_condition", prediction="ringworm", confidence=0.91, ood_distance=12.34)
     with patch('routes.cases.is_likely_dog', return_value=True), \
          patch('routes.cases.predict_image', return_value=fake_result), \
-         patch('cloudinary.uploader.upload', return_value={'secure_url': 'https://fake.example/img.jpg'}):
+         patch('cloudinary.uploader.upload', return_value={'public_id': 'pawcare/cases/img1', 'format': 'jpg'}):
         resp = client.post('/upload', data={
             'image': (BytesIO(valid_jpeg_bytes), 'test.jpg'),
         }, content_type='multipart/form-data', headers={'X-CSRF-TOKEN': csrf_token})
@@ -182,7 +182,7 @@ def test_case_traceability_saved_and_gated_by_role(client, valid_jpeg_bytes, mak
     # Vet /upload returns traceability fields directly in upload response
     with patch('routes.cases.is_likely_dog', return_value=True), \
          patch('routes.cases.predict_image', return_value=fake_result), \
-         patch('cloudinary.uploader.upload', return_value={'secure_url': 'https://fake.example/img2.jpg'}):
+         patch('cloudinary.uploader.upload', return_value={'public_id': 'pawcare/cases/img2', 'format': 'jpg'}):
         vet_upload_resp = client.post('/upload', data={
             'image': (BytesIO(valid_jpeg_bytes), 'vet_upload.jpg'),
         }, content_type='multipart/form-data', headers={'X-CSRF-TOKEN': vet_csrf})
@@ -226,7 +226,7 @@ def test_upload_strips_exif_and_gps_metadata(client, login):
         else:
             with open(file_obj, 'rb') as f:
                 uploaded_files_payload['bytes'] = f.read()
-        return {'secure_url': 'https://fake.example/sanitized.jpg'}
+        return {'public_id': 'pawcare/cases/sanitized', 'format': 'jpg'}
 
     fake_result = _fake_result("possible_condition", prediction="mange", confidence=0.88, ood_distance=8.5)
 

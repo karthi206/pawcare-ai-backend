@@ -1,82 +1,96 @@
-"""Tests for the open-redirect fix in GET /uploads/<filename>.
+"""Tests for locked-down GET /uploads/<filename>.
 
-Covers:
-- Valid Cloudinary HTTPS URL  → 302 redirect to that URL
-- Plain filename (no scheme)  → falls through to send_from_directory (404 here because no file exists, but NOT an open-redirect 404 — tested separately)
-- http:// URL                 → 404
-- evil.com URL                → 404
-- Subdomain trick             → 404  (res.cloudinary.com.evil.com)
-- Userinfo trick              → 404  (https://res.cloudinary.com@evil.com)
-- Protocol-relative URL       → 404  (//evil.com)
+GET /uploads must:
+- Require authentication (401 unauthenticated)
+- Never redirect to any Cloudinary or external URL (404)
+- Return 404 for unknown local filenames with no matching Case row
+- Include Cache-Control: private, no-store and Vary: Cookie, Authorization
 """
 
-import pytest
+VALID_CLOUDINARY_URL = "https://res.cloudinary.com/demo/image/upload/sample.jpg"
 
 
-VALID_CLOUDINARY_URL = (
-    "https://res.cloudinary.com/demo/image/upload/sample.jpg"
-)
+def _login(client, username='upload_tester', password='pass1234'):
+    resp = client.post('/auth/login', json={'username': username, 'password': password})
+    assert resp.status_code == 200
+    return resp.get_json()['csrf_token']
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-def _get(client, filename):
-    """GET /uploads/<filename> without following redirects."""
-    return client.get(f"/uploads/{filename}", follow_redirects=False)
-
-
-# ---------------------------------------------------------------------------
-# Happy path
-# ---------------------------------------------------------------------------
-
-def test_valid_cloudinary_url_redirects(client):
-    """A legitimate Cloudinary HTTPS URL must produce a 302 redirect."""
-    resp = _get(client, VALID_CLOUDINARY_URL)
-    assert resp.status_code == 302
-    assert resp.headers["Location"] == VALID_CLOUDINARY_URL
+def _assert_private_cache(resp):
+    cache_control = resp.headers.get('Cache-Control', '')
+    assert 'private' in cache_control
+    assert 'no-store' in cache_control
+    vary_tokens = {v.strip().lower() for v in resp.headers.get('Vary', '').split(',') if v.strip()}
+    assert 'cookie' in vary_tokens
+    assert 'authorization' in vary_tokens
 
 
-# ---------------------------------------------------------------------------
-# Attack vectors – all must return 404
-# ---------------------------------------------------------------------------
+def test_uploads_unauthenticated_returns_401(client):
+    resp = client.get(f"/uploads/{VALID_CLOUDINARY_URL}", follow_redirects=False)
+    assert resp.status_code == 401
 
-def test_http_scheme_returns_404(client):
-    """http:// (non-TLS) Cloudinary URL must be rejected."""
-    resp = _get(client, "http://res.cloudinary.com/demo/image/upload/sample.jpg")
+
+def test_valid_cloudinary_url_never_redirects_and_returns_404(client, make_user):
+    make_user(username='upload_tester', role='admin', is_verified=True)
+    _login(client, 'upload_tester')
+    resp = client.get(f"/uploads/{VALID_CLOUDINARY_URL}", follow_redirects=False)
     assert resp.status_code == 404
+    assert 'Location' not in resp.headers
+    _assert_private_cache(resp)
 
 
-def test_evil_dot_com_returns_404(client):
-    """Completely different hostname must be rejected."""
-    resp = _get(client, "https://evil.com/phishing")
+def test_http_scheme_returns_404(client, make_user):
+    make_user(username='upload_tester', role='user')
+    _login(client, 'upload_tester')
+    resp = client.get("/uploads/http://res.cloudinary.com/demo/image/upload/sample.jpg", follow_redirects=False)
     assert resp.status_code == 404
+    _assert_private_cache(resp)
 
 
-def test_subdomain_trick_returns_404(client):
-    """res.cloudinary.com.evil.com must NOT match the exact hostname check."""
-    resp = _get(client, "https://res.cloudinary.com.evil.com/steal")
+def test_evil_dot_com_returns_404(client, make_user):
+    make_user(username='upload_tester', role='user')
+    _login(client, 'upload_tester')
+    resp = client.get("/uploads/https://evil.com/phishing", follow_redirects=False)
     assert resp.status_code == 404
+    _assert_private_cache(resp)
 
 
-def test_userinfo_trick_returns_404(client):
-    """https://res.cloudinary.com@evil.com redirects to evil.com in some
-    browsers; the userinfo check in urlparse.username must catch this."""
-    resp = _get(client, "https://res.cloudinary.com@evil.com/steal")
+def test_subdomain_trick_returns_404(client, make_user):
+    make_user(username='upload_tester', role='user')
+    _login(client, 'upload_tester')
+    resp = client.get("/uploads/https://res.cloudinary.com.evil.com/steal", follow_redirects=False)
     assert resp.status_code == 404
+    _assert_private_cache(resp)
 
 
-def test_protocol_relative_returns_404(client):
-    """Protocol-relative //evil.com must never redirect externally; following
-    the request must terminate in 404."""
+def test_userinfo_trick_returns_404(client, make_user):
+    make_user(username='upload_tester', role='user')
+    _login(client, 'upload_tester')
+    resp = client.get("/uploads/https://res.cloudinary.com@evil.com/steal", follow_redirects=False)
+    assert resp.status_code == 404
+    _assert_private_cache(resp)
+
+
+def test_protocol_relative_returns_404(client, make_user):
+    user = make_user(username='upload_tester', role='user')
+    _login(client, 'upload_tester')
     resp = client.get("/uploads///evil.com/steal", follow_redirects=True)
     assert resp.status_code == 404
+    _assert_private_cache(resp)
 
-    # Also verify that invoking the view directly with a protocol-relative URL aborts with 404
+    from flask_jwt_extended import create_access_token
     from routes.cases import serve_upload
-    from werkzeug.exceptions import NotFound
-    with client.application.test_request_context():
-        with pytest.raises(NotFound):
-            serve_upload("//evil.com/steal")
+    with client.application.app_context():
+        token = create_access_token(identity=str(user.id))
+    with client.application.test_request_context(headers={"Authorization": f"Bearer {token}"}):
+        direct_resp = serve_upload("//evil.com/steal")
+    assert direct_resp.status_code == 404
+    _assert_private_cache(direct_resp)
 
+
+def test_unknown_local_filename_returns_404(client, make_user):
+    make_user(username='upload_tester', role='admin', is_verified=True)
+    _login(client, 'upload_tester')
+    resp = client.get("/uploads/does_not_exist.jpg", follow_redirects=False)
+    assert resp.status_code == 404
+    _assert_private_cache(resp)

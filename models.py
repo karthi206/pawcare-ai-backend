@@ -35,7 +35,7 @@ class Case(db.Model):
     def to_dict(self, include_internal=False):
         data = {
             "id": self.id,
-            "filename": self.filename,
+            "image_url": f"/cases/{self.id}/image",
             "prediction": self.prediction,
             "confidence": self.confidence,
             "is_uncertain": self.is_uncertain,

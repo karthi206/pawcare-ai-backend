@@ -1,5 +1,6 @@
 import os
 import re
+import time
 import uuid
 import hashlib
 import logging
@@ -9,6 +10,7 @@ from flask import Blueprint, request, jsonify, send_from_directory, redirect, ab
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from werkzeug.utils import secure_filename
 import cloudinary.uploader
+import cloudinary.utils
 
 from extensions import db
 from models import Case, User
@@ -16,6 +18,13 @@ from clustering import detect_clusters
 from config import UPLOAD_FOLDER
 from ml import model, general_model, class_means, cov_inv, predict_image, is_likely_dog, MODEL_VERSION
 from utils.validation import validate_image_file, strip_metadata_and_save
+from utils.case_media import (
+    CASE_IMAGE_URL_TTL_SECONDS,
+    format_authenticated_case_ref,
+    is_authenticated_case_ref,
+    is_safe_legacy_cloudinary_url,
+    parse_authenticated_case_ref,
+)
 from services.geocoding import resolve_coordinates_to_address
 from helpers import get_current_user_obj, require_verified_vet_or_admin
 from extensions import limiter
@@ -35,6 +44,13 @@ _PRECISE_LOCATION_KEYWORDS_RE = re.compile(
     r")\b",
     re.IGNORECASE,
 )
+
+
+def _apply_private_cache_headers(resp):
+    resp.headers["Cache-Control"] = "private, no-store"
+    resp.vary.add("Cookie")
+    resp.vary.add("Authorization")
+    return resp
 
 
 def _to_public_location_name(raw_name):
@@ -141,7 +157,7 @@ def upload():
             image_url = None
 
             existing_case = Case.query.filter_by(image_hash=image_hash).first()
-            if existing_case:
+            if existing_case and is_authenticated_case_ref(existing_case.filename):
                 image_url = existing_case.filename
             elif os.environ.get('CLOUDINARY_API_KEY') and os.environ.get('CLOUDINARY_CLOUD_NAME'):
                 try:
@@ -149,13 +165,17 @@ def upload():
                         upload_result = cloudinary.uploader.upload(
                             f,
                             folder='pawcare/cases',
-                            resource_type='auto'
+                            resource_type='image',
+                            type='authenticated',
                         )
-                    image_url = upload_result.get('secure_url')
+                    public_id = upload_result.get('public_id')
+                    fmt = upload_result.get('format') or ''
+                    if public_id:
+                        image_url = format_authenticated_case_ref(public_id, fmt)
                 except Exception as e:
-                    print(f"[upload] Cloudinary upload exception: {e}")
+                    logger.exception(f"[upload] Cloudinary upload exception: {e}")
             else:
-                print("[upload] Cloudinary credentials missing in environment")
+                logger.error("[upload] Cloudinary credentials missing in environment")
 
             if not image_url:
                 return jsonify({
@@ -222,30 +242,98 @@ def upload():
 
 @cases_bp.route('/uploads/<path:filename>', methods=['GET'])
 @cases_bp.route('/api/uploads/<path:filename>', methods=['GET'])
+@jwt_required()
 def serve_upload(filename):
-    """Backwards compatibility upload route.
+    """Serve legacy local case photos only to the reporter, verified vets, or admins.
 
-    If ``filename`` is a Cloudinary URL (scheme=https, host=res.cloudinary.com)
-    we redirect to it.  Any other value – including http://, protocol-relative
-    //evil.com, or hostname tricks like res.cloudinary.com.evil.com or
-    res.cloudinary.com@evil.com – returns 404.
+    Never redirects to external or Cloudinary URLs.
     """
+    user = get_current_user_obj()
+    if not user:
+        return _apply_private_cache_headers(
+            make_response(jsonify({"error": "unauthorized", "message": "Authentication required."}), 401)
+        )
+
     parsed = urlparse(filename)
-    # Strict allow-list: https scheme, exact hostname, no userinfo
-    if (
-        parsed.scheme == "https"
-        and parsed.hostname == "res.cloudinary.com"
-        and not parsed.username  # reject userinfo tricks (user@host)
-    ):
-        return redirect(filename)
+    if parsed.scheme or parsed.netloc:
+        return _apply_private_cache_headers(
+            make_response(jsonify({"error": "Not found"}), 404)
+        )
 
-    # For plain filenames (no scheme, no netloc) try to serve from the local upload folder
+    safe_filename = secure_filename(filename)
+    if not safe_filename or safe_filename != filename:
+        return _apply_private_cache_headers(
+            make_response(jsonify({"error": "Not found"}), 404)
+        )
+
+    matching_cases = Case.query.filter_by(filename=safe_filename).all()
+    if not matching_cases:
+        return _apply_private_cache_headers(
+            make_response(jsonify({"error": "Not found"}), 404)
+        )
+
+    is_privileged = require_verified_vet_or_admin() is not None
+    owns_any = any(c.reported_by_id == user.id for c in matching_cases)
+    if not is_privileged and not owns_any:
+        return _apply_private_cache_headers(
+            make_response(jsonify({"error": "You don't have access to this case"}), 403)
+        )
+
+    return _apply_private_cache_headers(send_from_directory(UPLOAD_FOLDER, safe_filename))
+
+
+@cases_bp.route('/cases/<int:case_id>/image', methods=['GET'])
+@cases_bp.route('/api/cases/<int:case_id>/image', methods=['GET'])
+@jwt_required()
+def get_case_image(case_id):
+    """Authorize access to a case photo and redirect to a short-lived private download URL."""
+    user = get_current_user_obj()
+    if not user:
+        return _apply_private_cache_headers(
+            make_response(jsonify({"error": "unauthorized", "message": "Authentication required."}), 401)
+        )
+
+    case = db.session.get(Case, case_id)
+    if not case or not case.filename:
+        return _apply_private_cache_headers(
+            make_response(jsonify({"error": "Case not found"}), 404)
+        )
+
+    is_privileged = require_verified_vet_or_admin() is not None
+    if not is_privileged and case.reported_by_id != user.id:
+        return _apply_private_cache_headers(
+            make_response(jsonify({"error": "You don't have access to this case"}), 403)
+        )
+
+    stored_ref = case.filename
+    parsed_auth = parse_authenticated_case_ref(stored_ref)
+    if parsed_auth:
+        public_id, fmt = parsed_auth
+        expires_at = int(time.time()) + CASE_IMAGE_URL_TTL_SECONDS
+        download_url = cloudinary.utils.private_download_url(
+            public_id,
+            fmt,
+            resource_type='image',
+            type='authenticated',
+            attachment=False,
+            expires_at=expires_at,
+        )
+        return _apply_private_cache_headers(redirect(download_url, code=302))
+
+    # Temporary backwards compatibility for unmigrated legacy public Cloudinary URLs
+    if is_safe_legacy_cloudinary_url(stored_ref):
+        return _apply_private_cache_headers(redirect(stored_ref, code=302))
+
+    # Legacy local filename stored without scheme/netloc
+    parsed = urlparse(stored_ref)
     if not parsed.scheme and not parsed.netloc:
-        safe_filename = secure_filename(filename)
-        return send_from_directory(UPLOAD_FOLDER, safe_filename)
+        safe_filename = secure_filename(stored_ref)
+        if safe_filename and safe_filename == stored_ref:
+            return _apply_private_cache_headers(send_from_directory(UPLOAD_FOLDER, safe_filename))
 
-    # Anything else (wrong scheme, wrong host, protocol-relative, …) → 404
-    abort(404)
+    return _apply_private_cache_headers(
+        make_response(jsonify({"error": "Case image not found"}), 404)
+    )
 
 
 @cases_bp.route('/cases', methods=['GET'])

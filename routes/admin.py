@@ -74,8 +74,7 @@ def export_corrections():
     for case in corrected_cases:
         export_data.append({
             "case_id": case.id,
-            "image_url": case.filename if case.filename.startswith('http')
-                         else f"/uploads/{case.filename}",
+            "image_url": f"/cases/{case.id}/image",
             "ai_prediction": case.prediction,
             "ai_confidence": case.confidence,
             "vet_confirmed_label": case.vet_confirmed_label,

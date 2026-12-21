@@ -210,7 +210,7 @@ def _upload_image(client, valid_jpeg_bytes, csrf_token=None):
     headers = {'X-CSRF-TOKEN': csrf_token} if csrf_token else {}
     with patch('routes.cases.is_likely_dog', return_value=True), \
          patch('routes.cases.predict_image', return_value=fake_result), \
-         patch('cloudinary.uploader.upload', return_value={'secure_url': 'https://res.cloudinary.com/demo/upload_test.jpg'}):
+         patch('cloudinary.uploader.upload', return_value={'public_id': 'pawcare/cases/upload_test', 'format': 'jpg'}):
         return client.post(
             '/upload',
             data={'image': (BytesIO(valid_jpeg_bytes), 'dog.jpg')},
