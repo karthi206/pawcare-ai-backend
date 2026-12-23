@@ -234,3 +234,96 @@ def test_cluster_label_requires_two_distinct_vet_confirmed_cases():
     assert two[0]['title'] == 'Confirmed ringworm Outbreak'
     assert two[0]['confidence_level'] == 'high'
     assert two[0]['weighted_score'] == 2.0
+
+
+def test_cluster_deduplicates_by_image_hash_and_effective_label():
+    now = datetime.utcnow()
+
+    def _case(case_id, image_hash=None, prediction='ringworm', vet_label=None, uncertain=False, offset=0.0001):
+        return {
+            'id': case_id,
+            'image_hash': image_hash,
+            'prediction': prediction,
+            'vet_confirmed_label': vet_label,
+            'is_uncertain': uncertain,
+            'latitude': 12.9716 + offset,
+            'longitude': 77.5946 + offset,
+            'location': 'Bengaluru, Karnataka',
+            'created_at': now.isoformat(),
+        }
+
+    # 4 duplicate confident AI reports with same hash & label -> collapsed to 1 -> no cluster
+    assert detect_clusters([
+        _case(1, image_hash='same-hash-ai'),
+        _case(2, image_hash='same-hash-ai', offset=0.0002),
+        _case(3, image_hash='same-hash-ai', offset=0.0003),
+        _case(4, image_hash='same-hash-ai', offset=0.0004),
+    ], now=now) == []
+
+    # 2 duplicate vet-confirmed reports with same hash & label -> collapsed to 1 -> no cluster
+    assert detect_clusters([
+        _case(10, image_hash='same-hash-vet', vet_label='ringworm'),
+        _case(11, image_hash='same-hash-vet', vet_label='ringworm', offset=0.0002),
+    ], now=now) == []
+
+    # Duplicate hash with AI first and vet-confirmed second keeps the vet-confirmed record
+    ai_then_vet = detect_clusters([
+        _case(20, image_hash='dup-keep-vet', vet_label=None),
+        _case(21, image_hash='dup-keep-vet', vet_label='ringworm', offset=0.0002),
+        _case(22, image_hash='other-vet', vet_label='ringworm', offset=0.0003),
+    ], now=now)
+    assert len(ai_then_vet) == 1
+    assert ai_then_vet[0]['case_count'] == 2
+    assert set(ai_then_vet[0]['case_ids']) == {21, 22}
+    assert ai_then_vet[0]['vet_confirmed_count'] == 2
+    assert ai_then_vet[0]['weighted_score'] == 2.0
+    assert ai_then_vet[0]['cluster_type'] == 'confirmed_outbreak'
+
+    # Reversed order (vet first, AI second) produces the same result
+    vet_then_ai = detect_clusters([
+        _case(21, image_hash='dup-keep-vet', vet_label='ringworm', offset=0.0002),
+        _case(20, image_hash='dup-keep-vet', vet_label=None),
+        _case(22, image_hash='other-vet', vet_label='ringworm', offset=0.0003),
+    ], now=now)
+    assert len(vet_then_ai) == 1
+    assert vet_then_ai[0]['case_count'] == 2
+    assert set(vet_then_ai[0]['case_ids']) == {21, 22}
+    assert vet_then_ai[0]['cluster_type'] == 'confirmed_outbreak'
+
+    # Same image_hash with AI uncertain + confident keeps higher-weight confident record
+    unc_vs_conf = detect_clusters([
+        _case(30, image_hash='dup-conf', uncertain=True),
+        _case(31, image_hash='dup-conf', uncertain=False, offset=0.0002),
+        _case(32, image_hash='other-conf-a', offset=0.0003),
+        _case(33, image_hash='other-conf-b', offset=0.0004),
+        _case(34, image_hash='other-conf-c', offset=0.0005),
+    ], now=now)
+    assert len(unc_vs_conf) == 1
+    assert unc_vs_conf[0]['case_count'] == 4
+    assert 31 in unc_vs_conf[0]['case_ids']
+    assert 30 not in unc_vs_conf[0]['case_ids']
+    assert unc_vs_conf[0]['weighted_score'] == 2.4
+
+    # Same image_hash with different effective labels remain distinct per label
+    diff_labels = detect_clusters([
+        _case(40, image_hash='shared-hash', prediction='Dermatitis', vet_label=None),
+        _case(41, image_hash='shared-hash', prediction='Dermatitis', vet_label='ringworm'),
+        _case(42, image_hash='derm-2', prediction='Dermatitis', vet_label='Dermatitis', offset=0.0002),
+        _case(43, image_hash='derm-3', prediction='Dermatitis', vet_label='Dermatitis', offset=0.0003),
+        _case(44, image_hash='ring-2', prediction='ringworm', vet_label='ringworm', offset=0.0002),
+    ], now=now)
+    by_disease = {c['disease']: c for c in diff_labels}
+    assert set(by_disease.keys()) == {'Dermatitis', 'ringworm'}
+    assert set(by_disease['Dermatitis']['case_ids']) == {40, 42, 43}
+    assert set(by_disease['ringworm']['case_ids']) == {41, 44}
+
+    # Missing or blank image_hash counts individually
+    no_hash = detect_clusters([
+        _case(50, image_hash=None, vet_label='ringworm'),
+        _case(51, image_hash='', vet_label='ringworm', offset=0.0002),
+        _case(52, image_hash='   ', vet_label='ringworm', offset=0.0003),
+    ], now=now)
+    assert len(no_hash) == 1
+    assert no_hash[0]['case_count'] == 3
+    assert set(no_hash[0]['case_ids']) == {50, 51, 52}
+    assert no_hash[0]['cluster_type'] == 'confirmed_outbreak'

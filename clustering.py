@@ -128,8 +128,12 @@ def detect_clusters(cases, radius_km=RADIUS_KM, time_window_days=TIME_WINDOW_DAY
         loc_str = case.get('location')
         loc_name = loc_str if (loc_str and _parse_location(loc_str) is None) else None
 
+        raw_hash = case.get('image_hash')
+        image_hash = raw_hash.strip() if isinstance(raw_hash, str) and raw_hash.strip() else None
+
         points.append({
             'id': case.get('id'),
+            'image_hash': image_hash,
             'lat': coords[0],
             'lon': coords[1],
             'label': label,
@@ -137,6 +141,27 @@ def detect_clusters(cases, radius_km=RADIUS_KM, time_window_days=TIME_WINDOW_DAY
             'is_vet_confirmed': bool(case.get('vet_confirmed_label')),
             'location_name': loc_name,
         })
+
+    # Deduplicate by (image_hash, effective label) before clustering and threshold checks.
+    # If duplicates exist, keep the vet-confirmed (or higher-weighted) record.
+    # Cases without an image_hash are always counted individually.
+    deduped_points = []
+    seen_hash_label = {}
+    for point in points:
+        if not point['image_hash']:
+            deduped_points.append(point)
+            continue
+
+        dedup_key = (point['image_hash'], point['label'])
+        existing_idx = seen_hash_label.get(dedup_key)
+        if existing_idx is None:
+            seen_hash_label[dedup_key] = len(deduped_points)
+            deduped_points.append(point)
+        else:
+            existing = deduped_points[existing_idx]
+            if (point['is_vet_confirmed'], point['weight']) > (existing['is_vet_confirmed'], existing['weight']):
+                deduped_points[existing_idx] = point
+    points = deduped_points
 
     clusters = []
     # Group by disease label first — an outbreak cluster is always single-disease

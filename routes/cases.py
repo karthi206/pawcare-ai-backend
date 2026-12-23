@@ -4,17 +4,19 @@ import time
 import uuid
 import hashlib
 import logging
+from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
 from flask import Blueprint, request, jsonify, send_from_directory, redirect, abort, make_response
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from sqlalchemy import and_, func, or_
 from werkzeug.utils import secure_filename
 import cloudinary.uploader
 import cloudinary.utils
 
 from extensions import db
 from models import Case, User
-from clustering import detect_clusters
+from clustering import detect_clusters, EXCLUDED_LABELS, TIME_WINDOW_DAYS
 from config import UPLOAD_FOLDER
 from ml import model, general_model, class_means, cov_inv, predict_image, is_likely_dog, MODEL_VERSION
 from utils.geo import parse_location_coordinates, validate_coordinates
@@ -369,9 +371,21 @@ def get_case(case_id):
 @jwt_required(optional=True)
 def get_clusters():
     is_privileged = require_verified_vet_or_admin() is not None
-    all_cases = Case.query.all()
-    cases_as_dicts = [c.to_dict() for c in all_cases]
-    clusters = detect_clusters(cases_as_dicts)
+    now = datetime.utcnow()
+    cutoff = now - timedelta(days=TIME_WINDOW_DAYS)
+    effective_label = func.coalesce(func.nullif(Case.vet_confirmed_label, ''), Case.prediction)
+    candidate_cases = Case.query.filter(
+        Case.created_at >= cutoff,
+        or_(
+            and_(Case.latitude.isnot(None), Case.longitude.isnot(None)),
+            and_(Case.location.isnot(None), Case.location.like('%,%')),
+        ),
+        effective_label.isnot(None),
+        effective_label != '',
+        ~effective_label.in_(EXCLUDED_LABELS),
+    ).all()
+    cases_as_dicts = [{**c.to_dict(), 'image_hash': c.image_hash} for c in candidate_cases]
+    clusters = detect_clusters(cases_as_dicts, now=now)
 
     if is_privileged:
         for cl in clusters:

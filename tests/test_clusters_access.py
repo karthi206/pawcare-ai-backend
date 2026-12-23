@@ -1,6 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
+from clustering import detect_clusters as real_detect_clusters
 from models import Case, User
 
 
@@ -247,3 +248,81 @@ def test_clusters_public_reverse_geocode_uses_rounded_coords(client, db, make_us
     data = resp.get_json()
     assert len(data) == 1
     _assert_public_cluster(data[0], expected_lat, expected_lon, 'Bengaluru, Karnataka')
+
+
+def test_clusters_db_filter_preserves_qualifying_cases_and_deduplicates(client, db, make_user):
+    owner = make_user(username='cluster_filter_owner', role='user')
+    make_user(username='cluster_filter_admin', role='admin', is_verified=True)
+    now = datetime.utcnow()
+
+    def _add(prediction, lat=12.97161, lon=77.59461, location='Bengaluru, Karnataka',
+             vet_label=None, created_at=None, image_hash=None):
+        c = Case(
+            filename='https://res.cloudinary.com/demo/filter.jpg',
+            prediction=prediction,
+            confidence=0.92,
+            is_uncertain=False,
+            status='vet_confirmed' if vet_label else 'pending',
+            vet_confirmed_label=vet_label,
+            location=location,
+            latitude=lat,
+            longitude=lon,
+            reported_by_id=owner.id,
+            created_at=created_at if created_at is not None else now,
+            image_hash=image_hash,
+        )
+        db.session.add(c)
+        return c
+
+    # Should be excluded by SQL filter before reaching detect_clusters
+    old_case = _add('ringworm', created_at=now - timedelta(days=15))
+    no_coords_case = _add('ringworm', lat=None, lon=None, location=None)
+    single_token_loc_case = _add('ringworm', lat=None, lon=None, location='Bengaluru')
+    healthy_ai_case = _add('Healthy')
+    vet_healthy_case = _add('ringworm', vet_label='Healthy')
+    null_label_case = _add(None, vet_label=None)
+
+    # Passes conservative comma check in SQL but still excluded by _parse_location in Python
+    free_text_comma_case = _add('ringworm', lat=None, lon=None, location='Bengaluru, Karnataka')
+
+    # Should still qualify in SQL filter
+    legacy_str_coords = _add('ringworm', lat=None, lon=None, location='12.97170,77.59470', image_hash='legacy-hash')
+    healthy_overridden_to_disease = _add('Healthy', vet_label='ringworm', image_hash='override-hash')
+    dup_ai = _add('ringworm', image_hash='dup-hash')
+    dup_vet = _add('ringworm', vet_label='ringworm', image_hash='dup-hash')
+    db.session.commit()
+
+    captured_ids = []
+
+    def _spy(cases, *args, **kwargs):
+        captured_ids.extend(c['id'] for c in cases)
+        return real_detect_clusters(cases, *args, **kwargs)
+
+    _login(client, 'cluster_filter_admin')
+    with patch('routes.cases.detect_clusters', side_effect=_spy):
+        resp = client.get('/clusters')
+
+    assert resp.status_code == 200
+    assert set(captured_ids) == {
+        free_text_comma_case.id,
+        legacy_str_coords.id,
+        healthy_overridden_to_disease.id,
+        dup_ai.id,
+        dup_vet.id,
+    }
+    for excluded in (old_case, no_coords_case, single_token_loc_case, healthy_ai_case, vet_healthy_case, null_label_case):
+        assert excluded.id not in captured_ids
+
+    data = resp.get_json()
+    assert len(data) == 1
+    assert data[0]['disease'] == 'ringworm'
+    # 4 candidate rows -> dup_ai collapsed into dup_vet -> 3 distinct cases (2 vet-confirmed + 1 AI confident)
+    assert data[0]['case_count'] == 3
+    assert set(data[0]['case_ids']) == {
+        legacy_str_coords.id,
+        healthy_overridden_to_disease.id,
+        dup_vet.id,
+    }
+    assert data[0]['vet_confirmed_count'] == 2
+    assert data[0]['weighted_score'] == 2.6
+    assert data[0]['cluster_type'] == 'confirmed_outbreak'

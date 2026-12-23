@@ -72,6 +72,9 @@ def test_importing_app_is_side_effect_free_and_exposes_factory(tmp_path):
             engine.dispose()
 
 
+HEAD_REVISION = "0002_case_created_at_idx"
+
+
 def test_fresh_database_upgrade_rerun_and_downgrade(tmp_path):
     db_url = f"sqlite:///{tmp_path / 'fresh.db'}"
 
@@ -79,8 +82,10 @@ def test_fresh_database_upgrade_rerun_and_downgrade(tmp_path):
 
     engine = create_engine(db_url)
     try:
-        assert _get_version(engine) == BASELINE_REVISION
+        assert _get_version(engine) == HEAD_REVISION
         assert compare_schema_with_metadata(engine) == []
+        case_indexes = {idx["name"] for idx in inspect(engine).get_indexes("case")}
+        assert "ix_case_created_at" in case_indexes
 
         # Insert data and verify rerun preserves it
         SessionLocal = sessionmaker(bind=engine)
@@ -98,12 +103,22 @@ def test_fresh_database_upgrade_rerun_and_downgrade(tmp_path):
             assert conn.execute(text('SELECT COUNT(*) FROM "user"')).scalar() == 1
             assert conn.execute(text('SELECT COUNT(*) FROM "case"')).scalar() == 1
 
-        # Verify downgrade + re-upgrade cleanly restores schema
+        # Verify downgrade to baseline drops only the new index while preserving data
         cfg = _alembic_cfg(db_url)
+        command.downgrade(cfg, BASELINE_REVISION)
+        assert _get_version(engine) == BASELINE_REVISION
+        case_indexes_after_down = {idx["name"] for idx in inspect(engine).get_indexes("case")}
+        assert "ix_case_created_at" not in case_indexes_after_down
+        with engine.connect() as conn:
+            assert conn.execute(text('SELECT COUNT(*) FROM "case"')).scalar() == 1
+
+        # Verify full downgrade to base + re-upgrade to head restores schema and index
         command.downgrade(cfg, "base")
         assert set(inspect(engine).get_table_names()) <= {"alembic_version"}
         assert upgrade_database(db_url) == 0
+        assert _get_version(engine) == HEAD_REVISION
         assert compare_schema_with_metadata(engine) == []
+        assert "ix_case_created_at" in {idx["name"] for idx in inspect(engine).get_indexes("case")}
     finally:
         engine.dispose()
 
