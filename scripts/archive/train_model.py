@@ -1,9 +1,15 @@
 """
-PawCare AI - CNN Training & ONNX Export Pipeline
+RETIRED — DO NOT USE FOR PRODUCTION MODEL TRAINING.
 
-Trains a lightweight MobileNetV2 / CNN transfer-learning model on the 6 disease classes,
-optimizes probability calibration via Temperature Scaling, and exports the production
-pawcare_model.onnx and checkpoint pawcare_model.pth.
+This archived script is the legacy single-output MobileNetV2 pipeline
+(`pawcare_model.onnx`, opset 14). It does NOT produce the deployed v2.0
+dual-output model (`pawcare_mobilenetv2_with_features.onnx` + `.onnx.data`,
+opset 18, logits + 1280-dim pooled features), does NOT fit Mahalanobis OOD
+reference arrays (`class_means.npy`, `cov_inv.npy`), does NOT run temperature
+scaling, and does NOT export the ImageNet dog-detection gate.
+
+The v2.0 Google Colab training notebook is not present in this repository.
+This file is retained solely for historical reference.
 """
 import os
 import sys
@@ -194,6 +200,10 @@ def export_to_onnx(model, output_path):
 
 
 def train_pipeline(num_epochs=15, batch_size=16, lr=0.0003):
+    print(
+        "[RETIRED] This legacy single-output script does not reproduce the deployed v2.0 model.",
+        file=sys.stderr,
+    )
     if not TORCH_AVAILABLE:
         print("Error: PyTorch and torchvision are required for training. Please install torch and torchvision.")
         return

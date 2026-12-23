@@ -232,6 +232,24 @@
     "dataset_version": "unknown",
     "license": "unknown",
     "download_date": "unknown",
+    "split_manifest": {
+      "path": "ml/evaluation/split_manifest.csv",
+      "sha256": "bc3b06fe26b42ceb4a3bfee26ec2d45510f7a66bf32eddb67143927b73b77ccd",
+      "total_rows": 4315,
+      "contains_absolute_paths": false
+    },
+    "evaluation_artifacts": {
+      "confusion_matrices_json": {
+        "path": "ml/evaluation/confusion_matrices.json",
+        "sha256": "59edc3e05c288adc5cfd3cad7b8009bd6d2431ee8fe0d1ad5837ce1cc859324b"
+      },
+      "confusion_matrices_md": {
+        "path": "ml/evaluation/CONFUSION_MATRICES.md",
+        "sha256": "7cf142a0f8a2071089fd1babb9c1f65355b7e4ccf0b64fce58eda83785658f90"
+      },
+      "generated_on": "2026-12-23",
+      "parity_matched_433_335_860": true
+    },
     "splits": {
       "train": {
         "total": 3022,
@@ -308,8 +326,9 @@
     },
     "archived_legacy_script": {
       "path": "scripts/archive/train_model.py",
-      "sha256": "20d22c28a75c77fee9948dfb8fa3bf819f2f615877e0df08673a9253755d1de6",
-      "note": "Legacy single-output pipeline (opset 14, pawcare_model.onnx); does NOT reproduce the deployed dual-output v2.0 model or OOD reference arrays."
+      "status": "retired",
+      "sha256": "bac53b5036956f3a71672a040ab8169b7a2d4d834afd96b177a8d44ffe347627",
+      "note": "Marked RETIRED. Legacy single-output pipeline (opset 14, pawcare_model.onnx); does NOT reproduce the deployed dual-output v2.0 model or OOD reference arrays."
     }
   },
   "metrics": {

@@ -1,6 +1,6 @@
 # PawCare AI Model Card (v2.0)
 
-Last verified: 2026-12-21. Machine-readable inventory: `backend/model/manifest.json`. Integrity verifier: `python verify_models.py`.
+Last verified: 2026-12-23. Machine-readable inventory: `backend/model/manifest.json`. Integrity verifier: `python verify_models.py`. Published evaluation artifacts: `backend/ml/evaluation/split_manifest.csv`, `backend/ml/evaluation/confusion_matrices.json`, and `backend/ml/evaluation/CONFUSION_MATRICES.md`.
 
 Only facts verifiable from this repository, local model/data files, and read-only CPU evaluation are recorded below. Anything missing or unverified is marked **unknown**.
 
@@ -23,7 +23,7 @@ All files live in `backend/model/` and are loaded at startup by `backend/ml.py` 
 
 Git provenance: `general_imagenet_model.onnx` was added in commit `7d4d3807e415e0778fe468e2f3b8f3d07c482c4a`. The disease model, external weights, and OOD reference arrays were added in commit `f38ec6d3a79a7aef4548db889c83e08de9ec183e`.
 
-Note: `backend/scripts/archive/train_model.py` is a legacy single-output MobileNetV2 script (`pawcare_model.onnx`, opset 14) and does **not** produce the deployed dual-output `v2.0` model or OOD reference arrays.
+Note: `backend/scripts/archive/train_model.py` is explicitly marked **RETIRED** (legacy single-output MobileNetV2 script, `pawcare_model.onnx`, opset 14) and does **not** produce the deployed dual-output `v2.0` model or OOD reference arrays.
 
 ## Input Preprocessing & Class Order
 
@@ -70,7 +70,10 @@ Note: `backend/scripts/archive/train_model.py` is a legacy single-output MobileN
 - **OOD fitting provenance:** Exact split, covariance estimator, and regularization/shrinkage used to build `class_means.npy` and `cov_inv.npy` are **unknown**.
 - **Source PyTorch checkpoint (`.pth`):** Not present in repo (retired checkpoint removed in commit `efc772ae`), so PyTorch-vs-ONNX parity cannot be re-verified locally.
 
-## Evaluation Parity (Read-Only CPU Re-Run, 2026-12-21)
+## Evaluation Artifacts & Parity (Re-Run 2026-12-23 on CPU)
+
+- **Per-image split manifest (no local absolute paths):** `backend/ml/evaluation/split_manifest.csv` (`4,315` rows; SHA-256 `bc3b06fe26b42ceb4a3bfee26ec2d45510f7a66bf32eddb67143927b73b77ccd`), flagging all `335` clean leak-free test images (`is_clean_test_335=true`, `test_subset_status=clean_335`) and `98` excluded leaked test images (`excluded_train_val_leak`).
+- **Confusion matrices (raw & accepted post-rejection for `433`, `335`, and `860`):** `backend/ml/evaluation/confusion_matrices.json` (SHA-256 `59edc3e05c288adc5cfd3cad7b8009bd6d2431ee8fe0d1ad5837ce1cc859324b`) and `backend/ml/evaluation/CONFUSION_MATRICES.md` (SHA-256 `7cf142a0f8a2071089fd1babb9c1f65355b7e4ccf0b64fce58eda83785658f90`).
 
 Re-running the production ONNX inference pipeline (`cnn_model.py`, `use_tta=False`, `T=1.5525`, `conf=0.70`, `OOD=75.0`) on CPU matched all previously reported metrics exactly:
 

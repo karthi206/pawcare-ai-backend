@@ -1,0 +1,577 @@
+{
+  "schema_version": 1,
+  "generated_on": "2026-12-23",
+  "model_version": "v2.0",
+  "model_artifact": "backend/model/pawcare_mobilenetv2_with_features.onnx",
+  "model_sha256": "d95aa88573e5551340ac8717fc9fc9008030ceeeca6794a215d1a37436f8d7c1",
+  "external_data_sha256": "c110daf91d18a41084b48759ceeb1725a07e5f22f0de2195cd92ffb8260cc23e",
+  "split_manifest": "backend/ml/evaluation/split_manifest.csv",
+  "split_manifest_sha256": "bc3b06fe26b42ceb4a3bfee26ec2d45510f7a66bf32eddb67143927b73b77ccd",
+  "class_order": [
+    "Dermatitis",
+    "Fungal_infections",
+    "Healthy",
+    "Hypersensitivity",
+    "demodicosis",
+    "ringworm"
+  ],
+  "parameters": {
+    "temperature": 1.5525,
+    "confidence_threshold": 0.7,
+    "ood_threshold": 75.0,
+    "use_tta": false
+  },
+  "parity_checks": {
+    "original_test_433_expected_raw_pct": 96.77,
+    "original_test_433_actual_raw_pct": 96.77,
+    "original_test_433_matches": true,
+    "clean_test_335_expected_raw_pct": 97.01,
+    "clean_test_335_actual_raw_pct": 97.01,
+    "clean_test_335_matches": true,
+    "valid_860_expected_raw_pct": 95.23,
+    "valid_860_actual_raw_pct": 95.23,
+    "valid_860_matches": true
+  },
+  "splits": {
+    "original_test_433": {
+      "n": 433,
+      "raw_correct": 419,
+      "raw_accuracy_pct": 96.77,
+      "raw_macro_f1_pct": 96.21,
+      "ood_rejected": 4,
+      "confidence_rejected": 24,
+      "accepted": 405,
+      "coverage_pct": 93.53,
+      "accepted_correct": 397,
+      "accepted_accuracy_pct": 98.02,
+      "accepted_macro_f1_pct": 97.68,
+      "ood_min": 21.42,
+      "ood_p99": 74.47,
+      "ood_max": 80.56,
+      "nll_t1": 0.1525,
+      "nll_t_prod": 0.1402,
+      "per_class": {
+        "Dermatitis": {
+          "count": 66,
+          "raw_correct": 61,
+          "raw_f1": 0.9313,
+          "ood_rejected": 0,
+          "conf_rejected": 8,
+          "accepted": 58,
+          "accepted_correct": 55,
+          "accepted_f1": 0.9483
+        },
+        "Fungal_infections": {
+          "count": 54,
+          "raw_correct": 52,
+          "raw_f1": 0.9455,
+          "ood_rejected": 2,
+          "conf_rejected": 6,
+          "accepted": 46,
+          "accepted_correct": 46,
+          "accepted_f1": 0.9787
+        },
+        "Healthy": {
+          "count": 69,
+          "raw_correct": 66,
+          "raw_f1": 0.9778,
+          "ood_rejected": 2,
+          "conf_rejected": 7,
+          "accepted": 60,
+          "accepted_correct": 59,
+          "accepted_f1": 0.9916
+        },
+        "Hypersensitivity": {
+          "count": 29,
+          "raw_correct": 28,
+          "raw_f1": 0.9492,
+          "ood_rejected": 0,
+          "conf_rejected": 1,
+          "accepted": 28,
+          "accepted_correct": 27,
+          "accepted_f1": 0.9643
+        },
+        "demodicosis": {
+          "count": 100,
+          "raw_correct": 100,
+          "raw_f1": 0.995,
+          "ood_rejected": 0,
+          "conf_rejected": 0,
+          "accepted": 100,
+          "accepted_correct": 100,
+          "accepted_f1": 1.0
+        },
+        "ringworm": {
+          "count": 115,
+          "raw_correct": 112,
+          "raw_f1": 0.9739,
+          "ood_rejected": 0,
+          "conf_rejected": 2,
+          "accepted": 113,
+          "accepted_correct": 110,
+          "accepted_f1": 0.9778
+        }
+      },
+      "raw_confusion_matrix": [
+        [
+          61,
+          2,
+          0,
+          0,
+          0,
+          3
+        ],
+        [
+          0,
+          52,
+          0,
+          1,
+          1,
+          0
+        ],
+        [
+          1,
+          1,
+          66,
+          1,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          28,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          100,
+          0
+        ],
+        [
+          2,
+          1,
+          0,
+          0,
+          0,
+          112
+        ]
+      ],
+      "accepted_confusion_matrix": [
+        [
+          55,
+          1,
+          0,
+          0,
+          0,
+          2
+        ],
+        [
+          0,
+          46,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          59,
+          1,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          27,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          100,
+          0
+        ],
+        [
+          2,
+          1,
+          0,
+          0,
+          0,
+          110
+        ]
+      ]
+    },
+    "clean_test_335": {
+      "n": 335,
+      "raw_correct": 325,
+      "raw_accuracy_pct": 97.01,
+      "raw_macro_f1_pct": 95.93,
+      "ood_rejected": 3,
+      "confidence_rejected": 20,
+      "accepted": 312,
+      "coverage_pct": 93.13,
+      "accepted_correct": 305,
+      "accepted_accuracy_pct": 97.76,
+      "accepted_macro_f1_pct": 96.9,
+      "ood_min": 21.42,
+      "ood_p99": 74.46,
+      "ood_max": 80.56,
+      "nll_t1": 0.135,
+      "nll_t_prod": 0.1293,
+      "per_class": {
+        "Dermatitis": {
+          "count": 52,
+          "raw_correct": 47,
+          "raw_f1": 0.9216,
+          "ood_rejected": 0,
+          "conf_rejected": 8,
+          "accepted": 44,
+          "accepted_correct": 41,
+          "accepted_f1": 0.9318
+        },
+        "Fungal_infections": {
+          "count": 38,
+          "raw_correct": 37,
+          "raw_f1": 0.961,
+          "ood_rejected": 2,
+          "conf_rejected": 5,
+          "accepted": 31,
+          "accepted_correct": 31,
+          "accepted_f1": 0.9841
+        },
+        "Healthy": {
+          "count": 34,
+          "raw_correct": 33,
+          "raw_f1": 0.9851,
+          "ood_rejected": 1,
+          "conf_rejected": 4,
+          "accepted": 29,
+          "accepted_correct": 28,
+          "accepted_f1": 0.9825
+        },
+        "Hypersensitivity": {
+          "count": 17,
+          "raw_correct": 16,
+          "raw_f1": 0.9143,
+          "ood_rejected": 0,
+          "conf_rejected": 1,
+          "accepted": 16,
+          "accepted_correct": 15,
+          "accepted_f1": 0.9375
+        },
+        "demodicosis": {
+          "count": 100,
+          "raw_correct": 100,
+          "raw_f1": 1.0,
+          "ood_rejected": 0,
+          "conf_rejected": 0,
+          "accepted": 100,
+          "accepted_correct": 100,
+          "accepted_f1": 1.0
+        },
+        "ringworm": {
+          "count": 94,
+          "raw_correct": 92,
+          "raw_f1": 0.9735,
+          "ood_rejected": 0,
+          "conf_rejected": 2,
+          "accepted": 92,
+          "accepted_correct": 90,
+          "accepted_f1": 0.9783
+        }
+      },
+      "raw_confusion_matrix": [
+        [
+          47,
+          2,
+          0,
+          0,
+          0,
+          3
+        ],
+        [
+          0,
+          37,
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          33,
+          1,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          16,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          100,
+          0
+        ],
+        [
+          2,
+          0,
+          0,
+          0,
+          0,
+          92
+        ]
+      ],
+      "accepted_confusion_matrix": [
+        [
+          41,
+          1,
+          0,
+          0,
+          0,
+          2
+        ],
+        [
+          0,
+          31,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          28,
+          1,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          15,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          100,
+          0
+        ],
+        [
+          2,
+          0,
+          0,
+          0,
+          0,
+          90
+        ]
+      ]
+    },
+    "valid_860": {
+      "n": 860,
+      "raw_correct": 819,
+      "raw_accuracy_pct": 95.23,
+      "raw_macro_f1_pct": 94.65,
+      "ood_rejected": 15,
+      "confidence_rejected": 37,
+      "accepted": 808,
+      "coverage_pct": 93.95,
+      "accepted_correct": 782,
+      "accepted_accuracy_pct": 96.78,
+      "accepted_macro_f1_pct": 96.45,
+      "ood_min": 20.32,
+      "ood_p99": 78.71,
+      "ood_max": 103.13,
+      "nll_t1": 0.2309,
+      "nll_t_prod": 0.1893,
+      "per_class": {
+        "Dermatitis": {
+          "count": 175,
+          "raw_correct": 160,
+          "raw_f1": 0.9357,
+          "ood_rejected": 2,
+          "conf_rejected": 11,
+          "accepted": 162,
+          "accepted_correct": 153,
+          "accepted_f1": 0.9563
+        },
+        "Fungal_infections": {
+          "count": 97,
+          "raw_correct": 84,
+          "raw_f1": 0.8842,
+          "ood_rejected": 3,
+          "conf_rejected": 6,
+          "accepted": 88,
+          "accepted_correct": 80,
+          "accepted_f1": 0.9143
+        },
+        "Healthy": {
+          "count": 139,
+          "raw_correct": 135,
+          "raw_f1": 0.9609,
+          "ood_rejected": 7,
+          "conf_rejected": 8,
+          "accepted": 124,
+          "accepted_correct": 122,
+          "accepted_f1": 0.9799
+        },
+        "Hypersensitivity": {
+          "count": 63,
+          "raw_correct": 63,
+          "raw_f1": 0.9474,
+          "ood_rejected": 2,
+          "conf_rejected": 1,
+          "accepted": 60,
+          "accepted_correct": 60,
+          "accepted_f1": 0.9756
+        },
+        "demodicosis": {
+          "count": 174,
+          "raw_correct": 173,
+          "raw_f1": 0.9886,
+          "ood_rejected": 0,
+          "conf_rejected": 1,
+          "accepted": 173,
+          "accepted_correct": 172,
+          "accepted_f1": 0.9885
+        },
+        "ringworm": {
+          "count": 212,
+          "raw_correct": 204,
+          "raw_f1": 0.9623,
+          "ood_rejected": 1,
+          "conf_rejected": 10,
+          "accepted": 201,
+          "accepted_correct": 195,
+          "accepted_f1": 0.9726
+        }
+      },
+      "raw_confusion_matrix": [
+        [
+          160,
+          4,
+          1,
+          2,
+          2,
+          6
+        ],
+        [
+          1,
+          84,
+          6,
+          3,
+          1,
+          2
+        ],
+        [
+          0,
+          3,
+          135,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          63,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          0,
+          173,
+          0
+        ],
+        [
+          6,
+          1,
+          0,
+          1,
+          0,
+          204
+        ]
+      ],
+      "accepted_confusion_matrix": [
+        [
+          153,
+          3,
+          1,
+          0,
+          2,
+          3
+        ],
+        [
+          1,
+          80,
+          2,
+          2,
+          1,
+          2
+        ],
+        [
+          0,
+          2,
+          122,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          60,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          0,
+          172,
+          0
+        ],
+        [
+          4,
+          1,
+          0,
+          1,
+          0,
+          195
+        ]
+      ]
+    }
+  }
+}
