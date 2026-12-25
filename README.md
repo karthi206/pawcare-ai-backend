@@ -4,9 +4,9 @@
 
 [![Live Demo](https://img.shields.io/badge/Live-Vercel-brightgreen)](https://pawcare-frontend-five.vercel.app)
 [![Backend API](https://img.shields.io/badge/API-Render-blue)](https://pawcare-backend-eimp.onrender.com)
-[![Python](https://img.shields.io/badge/Python-3.14-blue)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.11-blue)](https://www.python.org/)
 [![React](https://img.shields.io/badge/React-18-61DAFB)](https://reactjs.org/)
-[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green)](#license)
 
 ## Overview
 
@@ -20,7 +20,7 @@ PawCare AI is a full-stack machine learning application that detects skin diseas
 ## ✨ Features
 
 ### 🔍 Disease Detection
-- Upload dog photos (JPG/PNG)
+- Upload dog photos (JPG, PNG, WebP; max 10 MB, 64–6000 px)
 - AI predicts disease from 6 classes: Dermatitis, Fungal infections, Healthy, Hypersensitivity, Demodicosis, Ringworm
 - Temperature-scaled confidence calibration (T=1.5525) with a data-justified 0.70 minimum confidence threshold
 - Out-of-distribution (OOD) detection via Mahalanobis distance on penultimate-layer features — rejects garbage/unrecognizable images even when the classifier itself would report high confidence
@@ -28,8 +28,8 @@ PawCare AI is a full-stack machine learning application that detects skin diseas
 
 ### 👥 Multi-Role Authentication
 - **User:** Report cases, view results, request adoptions
-- **Vet:** Approve registrations, verify diagnoses, provide corrections
-- **Admin:** Manage users, approve vets, export training data, add pets
+- **Vet:** Verify diagnoses and provide corrections (after admin approval)
+- **Admin:** Manage users, approve/reject vets, export training data, add pets, notify NGOs
 - JWT stored in httpOnly cookies (not localStorage) with CSRF double-submit protection, persisted in Neon Postgres
 
 ### 📋 Case Management
@@ -43,23 +43,24 @@ PawCare AI is a full-stack machine learning application that detects skin diseas
 - Duplicate images are deduplicated by `(image_hash, effective_label)` before clustering so duplicate uploads count once (keeping the vet-confirmed / higher-weighted record)
 - Evidence-weighted scoring per case (vet-confirmed `1.0` > confident AI `0.6` > uncertain AI `0.25`; `Healthy` excluded)
 - Cluster fires only with ≥2 cases and weighted score ≥2.0; `confirmed_outbreak` requires at least **2 distinct vet-confirmed cases** (otherwise `possible_cluster`)
-- Public callers receive redacted clusters (no `case_ids`, coordinates rounded to 2 decimal places); verified vets and admins see full details
+- Public callers receive redacted clusters (no `case_ids`, coordinates rounded to 2 decimal places, unreliable location strings omitted); verified vets and admins see full details
+- Reverse geocoding checks cache first and caps uncached lookups per request (`CLUSTER_GEOCODE_MAX_UNCACHED`, default `1`) within a strict total budget (`CLUSTER_GEOCODE_BUDGET_SECONDS`, default `2.0s`), falling back to a coarse 2-decimal coordinate label (`Approx. <lat>, <lon>`) when missing
 - Real-time cluster visualization (Leaflet maps)
-- Auto-notifies NGOs, with a per-NGO/per-admin cooldown to prevent notification spam
+- Admin-triggered NGO email notifications (`POST /ngos/<id>/notify`) with a 5-minute per-NGO/per-admin cooldown to prevent spam
 
 ### 📱 Offline Support
-- Case uploads queue in browser (localStorage)
-- Auto-syncs when connection returns
-- Smart retry logic (distinguishes permanent vs transient failures)
+- Per-user offline queue in browser (`localStorage`, keyed by `user:<id>` or `guest`)
+- Syncs automatically when the page loads online or reconnects — only after auth state finishes loading — and aborts/isolates queued items on logout or account switch so one account's case is never uploaded under another
+- Legacy queued items saved without an owner are never auto-sent or silently dropped; the UI offers explicit **Upload** (under the current identity) or **Discard** controls
+- Single-flight upload guard blocks duplicate rapid clicks; retry logic distinguishes permanent (`422`) vs transient failures and notifies the user on permanent rejections
 
 ### 🐾 Pet Adoption Portal
 - Admin adds dogs to adoption database
-- Users browse and request adoption
-- NGOs notified via Resend email notifications and contact adopters directly
+- Users browse and submit adoption requests (persisted in Postgres; no automatic NGO email on adoption requests)
 
 ### 🌍 NGO Locator & Management
 - Map view of nearby verified NGOs, plus live discovery of shelters/vets via OpenStreetMap Overpass
-- Automatic outbreak notifications and Resend transactional emails (vet registration/decisions and NGO alerts)
+- Admin-triggered NGO alerts and Resend transactional emails (vet registration/decisions and NGO notifications) with explicit timeout (`RESEND_TIMEOUT_SECONDS`, default `10s`)
 - Admin-managed verified NGO database
 
 ### 🛡️ Frontend Route Guards
@@ -113,8 +114,8 @@ Detailed specifications, component interactions, threat models, and operational 
 **Note:** Frontend and backend are in **separate GitHub repositories**. You need to clone and run both.
 
 ### Prerequisites
-- Python 3.8+
-- Node.js 16+
+- Python 3.10+ (CI uses Python 3.11)
+- Node.js 20.19+ or 22.12+ (CI uses Node 22)
 - Git
 
 ### Backend Setup (Separate Repo)
@@ -166,6 +167,11 @@ npm install
 
 # Run dev server
 npm run dev
+
+# Type check, unit tests, and production build
+npm run check
+npm test
+npm run build
 ```
 
 Frontend runs at: `http://localhost:5173`
@@ -254,9 +260,11 @@ Frontend runs at: `http://localhost:5173`
 - ✅ Password policy strictly enforcing `MIN_PASSWORD_LENGTH = 8` on registration and password updates
 - ✅ Pet status enumeration validation strictly enforced against `{'available', 'adopted', 'pending'}`
 - ✅ Image upload validation: extension allowlist, MIME check, Pillow verification, EXIF/GPS metadata stripping, dimension bounds
-- ✅ Cloudinary-only image storage — no local disk fallback (returns 502 if upload fails, rather than persisting locally)
+- ✅ Cloudinary-only image storage — no local disk fallback, with explicit timeout (`CLOUDINARY_TIMEOUT_SECONDS`, default `15s`; returns `504` on timeout or `502` on other failures without saving partial case/pet rows)
+- ✅ Explicit timeout on Resend email calls (`RESEND_TIMEOUT_SECONDS`, default `10s`); timeouts log NGO IDs only without plaintext email addresses
+- ✅ Cluster reverse geocoding is cache-first with bounded uncached lookups (`CLUSTER_GEOCODE_MAX_UNCACHED=1`) and total budget (`CLUSTER_GEOCODE_BUDGET_SECONDS=2.0s`)
 - ✅ Pinned production dependencies in `requirements.txt` (`cloudinary==1.46.0`, `requests==2.33.1`, `resend==2.42.0`, `Flask-Limiter==3.8.0`, `alembic==1.20.0`, `Mako==1.4.3`)
-- ✅ Comprehensive automated test suite: **165 passed tests** in `tests/` covering auth, RBAC, rate-limiting, uploads, case images, clusters, health/readiness probes, migrations, emails, and security regressions
+- ✅ Automated tests & CI: **173 passed** backend pytest tests in `tests/` plus model artifact verifier (`verify_models.py`), and **20 passed** frontend Vitest unit tests (`npm test`). Both repos run GitHub Actions CI (`.github/workflows/ci.yml`) on pushes and pull requests to `main` with no secrets or production services.
 
 ---
 
@@ -300,7 +308,7 @@ Frontend runs at: `http://localhost:5173`
 - `GET /ngos/nearby` — Nearby verified NGOs (Haversine distance)
 - `GET /ngos/live-nearby` — Live shelter/vet/NGO discovery via OpenStreetMap Overpass
 - `POST /ngos` — Admin creates NGO
-- `POST /ngos/<id>/notify` — Notify NGO of outbreak (cooldown-limited)
+- `POST /ngos/<id>/notify` — Admin notifies NGO by email (5-min cooldown per NGO/admin)
 
 ### Geocoding
 - `GET /geocode/reverse` — Reverse geocode coordinates to an address
@@ -352,7 +360,8 @@ pawcare-ai-backend/
 │   ├── general_imagenet_model.onnx                            # Dog detection gate
 │   ├── class_means.npy / cov_inv.npy                          # Mahalanobis OOD reference
 │   └── cnn_model.py                                           # Model loading & inference logic
-├── tests/                      # Automated pytest suite
+├── .github/workflows/ci.yml   # GitHub Actions CI (pytest + verify_models.py on Python 3.11)
+├── tests/                      # Automated pytest suite (173 tests)
 ├── scripts/archive/            # Retired legacy one-off scripts (incl. retired train_model.py)
 ├── uploads/                    # Temp folder for image processing
 └── README.md
@@ -375,14 +384,21 @@ pawcare-ai-frontend/
 │   │   └── Login.tsx, Register.tsx, Profile.tsx, not-found.tsx
 │   ├── hooks/
 │   │   ├── use-auth.tsx            # Auth context & cookie-based session state
+│   │   ├── use-auth.test.tsx       # Logout/CSRF/query-cache tests
 │   │   └── use-toast.ts
 │   ├── lib/
-│   │   ├── api-client.ts           # Fetch wrapper: cookies, CSRF header, retries, single-flight dedup
+│   │   ├── api-client.ts           # Fetch wrapper: cookies, CSRF header, retries, timeouts, single-flight dedup
+│   │   ├── api-client.test.ts      # Timeout, abort, and retry tests
 │   │   ├── config.ts               # API_URL (relative /api by default)
 │   │   ├── geocoding.ts            # Reverse geocoding helper
 │   │   └── queryClient.ts, utils.ts
+│   ├── test/
+│   │   └── setup.ts                # Vitest + Testing Library setup
+│   ├── pages/DiseaseDetection.test.tsx  # Rapid-click & per-user offline-queue tests
 │   ├── App.tsx                      # Router, RequireAuth-wrapped routes
 │   └── main.tsx
+├── .github/workflows/ci.yml         # GitHub Actions CI (type check, Vitest, build on Node 22)
+├── vitest.config.ts
 ├── components.json, tsconfig.json, tailwind.config.ts, postcss.config.js
 ├── vite.config.ts, vercel.json (rewrite proxy config)
 └── package.json
@@ -423,7 +439,7 @@ pawcare-ai-frontend/
 3. **Disease detector** (dual-output MobileNetV2 ONNX) → predicts disease + raw confidence + pooled features
 4. **Out-of-distribution check** (Mahalanobis distance on pooled features) → flags inputs too far from the training distribution as `not_recognized`, before classification is trusted
 5. **Temperature-scaled calibration + 0.70 confidence threshold** → flags uncertain predictions as `unable_to_classify` rather than guessing
-6. **Case saved** to Neon database with Cloudinary photo URL
+6. **Case saved** to Neon Postgres with authenticated Cloudinary photo ref (signed-in users only; guest uploads return predictions without persisting)
 7. **Vet verification** → vet confirms/corrects the AI prediction
 8. **Human-in-the-loop** → vet corrections exported as training data
 9. **Model improves** → retrain on vet-corrected cases in Colab
@@ -432,7 +448,7 @@ pawcare-ai-frontend/
 
 ## 📝 License
 
-MIT License — see LICENSE file
+MIT License (no standalone `LICENSE` file is currently committed in this repository)
 
 ---
 
