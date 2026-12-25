@@ -1,9 +1,13 @@
 import os
 import html
 import resend
+from resend.http_client_requests import RequestsClient
 import logging
 
+from config import RESEND_TIMEOUT_SECONDS
+
 resend.api_key = os.environ.get("RESEND_API_KEY")
+resend.default_http_client = RequestsClient(timeout=RESEND_TIMEOUT_SECONDS)
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL")
 FROM_EMAIL = "PawCare <onboarding@resend.dev>"  # swap once domain verified
 

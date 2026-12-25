@@ -5,6 +5,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 import cloudinary.uploader
 
 from extensions import db
+from config import CLOUDINARY_TIMEOUT_SECONDS
 from models import Pet, AdoptionRequest
 from utils.validation import validate_image_file
 from helpers import require_admin
@@ -76,11 +77,18 @@ def create_pet():
             result = cloudinary.uploader.upload(
                 file,
                 folder='pawcare/pets',
-                resource_type='auto'
+                resource_type='auto',
+                timeout=CLOUDINARY_TIMEOUT_SECONDS,
             )
             image_url = result.get('secure_url')
         except Exception as e:
             print(f"[create_pet] Cloudinary upload error: {e}")
+            detail = str(e).lower()
+            if isinstance(e, TimeoutError) or "timed out" in detail or "timeout" in detail:
+                return jsonify({
+                    "error": "image_storage_timeout",
+                    "message": "Image storage timed out, please try again."
+                }), 504
 
     is_vaccinated_raw = data.get('is_vaccinated', False)
     is_vaccinated = is_vaccinated_raw in (True, 'true', 'True', '1', 1)

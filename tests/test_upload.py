@@ -256,4 +256,63 @@ def test_upload_strips_exif_and_gps_metadata(client, login):
 
     case = db.session.get(Case, case_id)
     assert case.image_hash == expected_stripped_hash
-    assert case.image_hash != raw_hash
+    assert case.image_hash != raw_hash
+
+
+def test_upload_passes_explicit_timeout_to_cloudinary(client, valid_jpeg_bytes, login):
+    from config import CLOUDINARY_TIMEOUT_SECONDS
+
+    csrf_token = login(username='timeout_ok_user')
+    fake_result = _fake_result("possible_condition", prediction="ringworm", confidence=0.9)
+
+    with patch('routes.cases.is_likely_dog', return_value=True), \
+         patch('routes.cases.predict_image', return_value=fake_result), \
+         patch('cloudinary.uploader.upload', return_value={'public_id': 'pawcare/cases/t1', 'format': 'jpg'}) as mock_upload:
+        resp = client.post('/upload', data={
+            'image': (BytesIO(valid_jpeg_bytes), 'dog.jpg'),
+        }, content_type='multipart/form-data', headers={'X-CSRF-TOKEN': csrf_token})
+
+    assert resp.status_code == 200
+    assert mock_upload.call_count == 1
+    assert mock_upload.call_args.kwargs['timeout'] == CLOUDINARY_TIMEOUT_SECONDS
+
+
+def test_upload_cloudinary_timeout_returns_504_and_saves_no_case(client, db, valid_jpeg_bytes, login):
+    from cloudinary.exceptions import Error as CloudinaryError
+
+    csrf_token = login(username='timeout_fail_user')
+    fake_result = _fake_result("possible_condition", prediction="ringworm", confidence=0.9)
+
+    with patch('routes.cases.is_likely_dog', return_value=True), \
+         patch('routes.cases.predict_image', return_value=fake_result), \
+         patch('cloudinary.uploader.upload', side_effect=CloudinaryError("Unexpected error - ReadTimeoutError('timed out')")):
+        resp = client.post('/upload', data={
+            'image': (BytesIO(valid_jpeg_bytes), 'dog.jpg'),
+        }, content_type='multipart/form-data', headers={'X-CSRF-TOKEN': csrf_token})
+
+    assert resp.status_code == 504
+    body = resp.get_json()
+    assert body['error'] == 'image_storage_timeout'
+    assert 'ReadTimeoutError' not in resp.get_data(as_text=True)
+    assert Case.query.count() == 0
+
+
+def test_pet_create_cloudinary_timeout_returns_504_and_saves_no_pet(client, db, make_user, valid_jpeg_bytes):
+    from cloudinary.exceptions import Error as CloudinaryError
+    from config import CLOUDINARY_TIMEOUT_SECONDS
+    from models import Pet
+
+    make_user(username='pet_timeout_admin', role='admin', is_verified=True)
+    login_resp = client.post('/auth/login', json={'username': 'pet_timeout_admin', 'password': 'pass1234'})
+    csrf_token = login_resp.get_json()['csrf_token']
+
+    with patch('cloudinary.uploader.upload', side_effect=CloudinaryError("Socket error: timeout('timed out')")) as mock_upload:
+        resp = client.post('/pets', data={
+            'name': 'Rex',
+            'image': (BytesIO(valid_jpeg_bytes), 'pet.jpg'),
+        }, content_type='multipart/form-data', headers={'X-CSRF-TOKEN': csrf_token})
+
+    assert resp.status_code == 504
+    assert resp.get_json()['error'] == 'image_storage_timeout'
+    assert mock_upload.call_args.kwargs['timeout'] == CLOUDINARY_TIMEOUT_SECONDS
+    assert Pet.query.count() == 0

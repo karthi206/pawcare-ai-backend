@@ -75,6 +75,32 @@ class Config:
     MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # 10 MB
 
 
+def _positive_float_env(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return float(default)
+    value = float(raw)
+    if value <= 0:
+        raise ValueError(f"{name} must be positive")
+    return value
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return int(default)
+    value = int(raw)
+    if value <= 0:
+        raise ValueError(f"{name} must be positive")
+    return value
+
+
+CLOUDINARY_TIMEOUT_SECONDS = _positive_float_env("CLOUDINARY_TIMEOUT_SECONDS", 15.0)
+RESEND_TIMEOUT_SECONDS = _positive_int_env("RESEND_TIMEOUT_SECONDS", 10)
+CLUSTER_GEOCODE_BUDGET_SECONDS = _positive_float_env("CLUSTER_GEOCODE_BUDGET_SECONDS", 2.0)
+CLUSTER_GEOCODE_MAX_UNCACHED = _positive_int_env("CLUSTER_GEOCODE_MAX_UNCACHED", 1)
+
+
 def require_jwt_secret():
     """Call this after load_dotenv_if_present(). Raises if no JWT secret is
     configured, instead of the original's silent hardcoded-fallback behavior."""

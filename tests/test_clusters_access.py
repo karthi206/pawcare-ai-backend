@@ -231,6 +231,9 @@ def test_clusters_omits_unreliable_public_location_names(client, db, make_user):
 
 
 def test_clusters_public_reverse_geocode_uses_rounded_coords(client, db, make_user):
+    from services import geocoding
+
+    geocoding.GEOCODE_CACHE.clear()
     owner = make_user(username='cluster_owner_geo', role='user')
     _seed_cluster(db, owner.id, location=None)
 
@@ -326,3 +329,79 @@ def test_clusters_db_filter_preserves_qualifying_cases_and_deduplicates(client, 
     assert data[0]['vet_confirmed_count'] == 2
     assert data[0]['weighted_score'] == 2.6
     assert data[0]['cluster_type'] == 'confirmed_outbreak'
+
+
+def test_clusters_limits_uncached_geocoding_and_falls_back_to_coarse_label(client, db, make_user):
+    from services import geocoding
+
+    geocoding.GEOCODE_CACHE.clear()
+    owner = make_user(username='cluster_budget_owner', role='user')
+    for idx in range(3):
+        base_lat = 12.97 + idx * 0.25
+        base_lon = 77.59 + idx * 0.25
+        _seed_cluster(
+            db,
+            owner.id,
+            location=None,
+            coords=((base_lat + 0.0011, base_lon + 0.0011), (base_lat + 0.0016, base_lon + 0.0016)),
+        )
+
+    with patch('routes.cases.resolve_coordinates_to_address', return_value=None) as mock_geo:
+        resp = client.get('/clusters')
+
+    assert resp.status_code == 200
+    _assert_cache_headers(resp)
+    # Only 1 uncached lookup is allowed per request instead of looping one by one
+    assert mock_geo.call_count == 1
+    data = resp.get_json()
+    assert len(data) == 3
+    for cl in data:
+        assert 'case_ids' not in cl
+        expected_coarse = f"Approx. {cl['center_lat']:.2f}, {cl['center_lon']:.2f}"
+        assert cl['location_name'] == expected_coarse
+
+
+def test_clusters_uses_cached_geocode_without_network_calls(client, db, make_user):
+    from services import geocoding
+
+    geocoding.GEOCODE_CACHE.clear()
+    owner = make_user(username='cluster_cache_owner', role='user')
+    now = datetime.utcnow()
+    bases = [(12.97, 77.59), (13.22, 77.84)]
+    for base_lat, base_lon in bases:
+        c_lat = (base_lat + 0.0011 + base_lat + 0.0016) / 2
+        c_lon = (base_lon + 0.0011 + base_lon + 0.0016) / 2
+        cache_key = (round(round(c_lat, 2), 4), round(round(c_lon, 2), 4))
+        geocoding.GEOCODE_CACHE[cache_key] = (now, 'MG Road, Indiranagar, Bengaluru, Karnataka')
+        _seed_cluster(
+            db,
+            owner.id,
+            location=None,
+            coords=((base_lat + 0.0011, base_lon + 0.0011), (base_lat + 0.0016, base_lon + 0.0016)),
+        )
+
+    with patch('routes.cases.resolve_coordinates_to_address') as mock_geo:
+        resp = client.get('/clusters')
+
+    assert resp.status_code == 200
+    mock_geo.assert_not_called()
+    data = resp.get_json()
+    assert len(data) == 2
+    for cl in data:
+        assert 'case_ids' not in cl
+        assert cl['location_name'] == 'Bengaluru, Karnataka'
+
+    geocoding.GEOCODE_CACHE.clear()
+
+
+def test_geocode_deadline_prevents_http_calls_when_exhausted():
+    import time
+    from services import geocoding
+
+    geocoding.GEOCODE_CACHE.clear()
+    with patch('services.geocoding.urllib.request.urlopen') as mock_urlopen:
+        with geocoding.geocode_deadline(time.monotonic() - 1.0):
+            result = geocoding.resolve_coordinates_to_address(12.97, 77.59)
+
+    assert result is None
+    mock_urlopen.assert_not_called()

@@ -79,3 +79,22 @@ def test_send_ngo_notification_email_does_not_log_email_in_plaintext(unpatched_e
     assert result is False
     assert "sensitive-ngo@example.org" not in caplog.text
     assert "NGO 99" in caplog.text
+
+
+def test_resend_http_client_has_explicit_timeout(unpatched_email_service):
+    import resend
+    from config import RESEND_TIMEOUT_SECONDS
+
+    assert resend.default_http_client._timeout == RESEND_TIMEOUT_SECONDS
+    assert 0 < resend.default_http_client._timeout < 30
+
+
+def test_send_ngo_notification_email_handles_timeout_cleanly(unpatched_email_service, caplog):
+    ngo = SimpleNamespace(id=101, name="Timeout Paws", email="private-ngo@example.org")
+    with patch("resend.Emails.send", side_effect=RuntimeError("Request failed: HTTPSConnectionPool: Read timed out")):
+        with caplog.at_level("ERROR"):
+            result = unpatched_email_service.send_ngo_notification_email(ngo, "Urgent case")
+
+    assert result is False
+    assert "private-ngo@example.org" not in caplog.text
+    assert "NGO 101" in caplog.text

@@ -17,7 +17,12 @@ import cloudinary.utils
 from extensions import db
 from models import Case, User
 from clustering import detect_clusters, EXCLUDED_LABELS, TIME_WINDOW_DAYS
-from config import UPLOAD_FOLDER
+from config import (
+    UPLOAD_FOLDER,
+    CLOUDINARY_TIMEOUT_SECONDS,
+    CLUSTER_GEOCODE_BUDGET_SECONDS,
+    CLUSTER_GEOCODE_MAX_UNCACHED,
+)
 from ml import model, general_model, class_means, cov_inv, predict_image, is_likely_dog, MODEL_VERSION
 from utils.geo import parse_location_coordinates, validate_coordinates
 from utils.validation import validate_image_file, strip_metadata_and_save
@@ -28,7 +33,11 @@ from utils.case_media import (
     is_safe_legacy_cloudinary_url,
     parse_authenticated_case_ref,
 )
-from services.geocoding import resolve_coordinates_to_address
+from services.geocoding import (
+    geocode_deadline,
+    get_cached_address,
+    resolve_coordinates_to_address,
+)
 from helpers import get_current_user_obj, require_verified_vet_or_admin
 from extensions import limiter
 
@@ -47,6 +56,17 @@ _PRECISE_LOCATION_KEYWORDS_RE = re.compile(
     r")\b",
     re.IGNORECASE,
 )
+
+
+def _is_timeout_error(exc: Exception) -> bool:
+    if isinstance(exc, TimeoutError):
+        return True
+    detail = str(exc).lower()
+    return "timed out" in detail or "timeout" in detail
+
+
+def _format_coarse_location(lat: float, lon: float) -> str:
+    return f"Approx. {round(lat, 2):.2f}, {round(lon, 2):.2f}"
 
 
 def _apply_private_cache_headers(resp):
@@ -149,6 +169,7 @@ def upload():
         case_id = None
         if user_id:
             image_url = None
+            storage_timed_out = False
 
             existing_case = Case.query.filter_by(image_hash=image_hash).first()
             if existing_case and is_authenticated_case_ref(existing_case.filename):
@@ -161,17 +182,24 @@ def upload():
                             folder='pawcare/cases',
                             resource_type='image',
                             type='authenticated',
+                            timeout=CLOUDINARY_TIMEOUT_SECONDS,
                         )
                     public_id = upload_result.get('public_id')
                     fmt = upload_result.get('format') or ''
                     if public_id:
                         image_url = format_authenticated_case_ref(public_id, fmt)
                 except Exception as e:
+                    storage_timed_out = _is_timeout_error(e)
                     logger.exception(f"[upload] Cloudinary upload exception: {e}")
             else:
                 logger.error("[upload] Cloudinary credentials missing in environment")
 
             if not image_url:
+                if storage_timed_out:
+                    return jsonify({
+                        "error": "image_storage_timeout",
+                        "message": "Image storage timed out, please try again."
+                    }), 504
                 return jsonify({
                     "error": "image_storage_failed",
                     "message": "Image storage failed, please try again."
@@ -387,12 +415,25 @@ def get_clusters():
     cases_as_dicts = [{**c.to_dict(), 'image_hash': c.image_hash} for c in candidate_cases]
     clusters = detect_clusters(cases_as_dicts, now=now)
 
+    deadline = time.monotonic() + CLUSTER_GEOCODE_BUDGET_SECONDS
+    uncached_lookups = 0
+
+    def _resolve_cluster_location(lat: float, lon: float) -> str | None:
+        nonlocal uncached_lookups
+        cached = get_cached_address(lat, lon)
+        if cached:
+            return cached
+        if uncached_lookups >= CLUSTER_GEOCODE_MAX_UNCACHED or time.monotonic() >= deadline:
+            return None
+        uncached_lookups += 1
+        with geocode_deadline(deadline):
+            return resolve_coordinates_to_address(lat, lon)
+
     if is_privileged:
         for cl in clusters:
             if not cl.get("location_name") and cl.get("center_lat") is not None and cl.get("center_lon") is not None:
-                resolved = resolve_coordinates_to_address(cl["center_lat"], cl["center_lon"])
-                if resolved:
-                    cl["location_name"] = resolved
+                resolved = _resolve_cluster_location(cl["center_lat"], cl["center_lon"])
+                cl["location_name"] = resolved or _format_coarse_location(cl["center_lat"], cl["center_lon"])
         response_data = clusters
     else:
         response_data = []
@@ -411,11 +452,15 @@ def get_clusters():
                 "confidence_level": cl["confidence_level"],
             }
             raw_location = cl.get("location_name")
-            if not raw_location and rounded_lat is not None and rounded_lon is not None:
-                raw_location = resolve_coordinates_to_address(rounded_lat, rounded_lon)
-            coarse_location = _to_public_location_name(raw_location)
-            if coarse_location:
-                public_cluster["location_name"] = coarse_location
+            if raw_location:
+                coarse_location = _to_public_location_name(raw_location)
+                if coarse_location:
+                    public_cluster["location_name"] = coarse_location
+            elif rounded_lat is not None and rounded_lon is not None:
+                resolved = _resolve_cluster_location(rounded_lat, rounded_lon)
+                coarse_location = _to_public_location_name(resolved) if resolved else _format_coarse_location(rounded_lat, rounded_lon)
+                if coarse_location:
+                    public_cluster["location_name"] = coarse_location
             response_data.append(public_cluster)
 
     resp = make_response(jsonify(response_data))
