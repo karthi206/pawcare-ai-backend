@@ -33,15 +33,17 @@ PawCare AI is a full-stack machine learning application that detects skin diseas
 - JWT stored in httpOnly cookies (not localStorage) with CSRF double-submit protection, persisted in Neon Postgres
 
 ### 📋 Case Management
-- Complete case history with photo viewing
+- Complete case history with authenticated photo viewing (`GET /cases/<id>/image`)
 - Vet confirmation/correction workflow
 - Status tracking: pending → vet_confirmed → resolved
 - Human-in-the-loop data pipeline (vet corrections become training data)
 
 ### 🗺️ Outbreak Detection
-- GPS-based clustering (single-linkage, Haversine distance) within a rolling 14-day window
-- Evidence-weighted scoring per case (vet-confirmed > confident AI > uncertain AI; "Healthy" cases excluded)
-- Cluster fires only with ≥2 cases and weighted score ≥2.0, tagged `confirmed_outbreak` vs `possible_cluster`
+- GPS-based clustering (single-linkage, Haversine distance, 1 km radius) within a rolling 14-day window
+- Duplicate images are deduplicated by `(image_hash, effective_label)` before clustering so duplicate uploads count once (keeping the vet-confirmed / higher-weighted record)
+- Evidence-weighted scoring per case (vet-confirmed `1.0` > confident AI `0.6` > uncertain AI `0.25`; `Healthy` excluded)
+- Cluster fires only with ≥2 cases and weighted score ≥2.0; `confirmed_outbreak` requires at least **2 distinct vet-confirmed cases** (otherwise `possible_cluster`)
+- Public callers receive redacted clusters (no `case_ids`, coordinates rounded to 2 decimal places); verified vets and admins see full details
 - Real-time cluster visualization (Leaflet maps)
 - Auto-notifies NGOs, with a per-NGO/per-admin cooldown to prevent notification spam
 
@@ -70,8 +72,8 @@ PawCare AI is a full-stack machine learning application that detects skin diseas
 | Layer | Technology | Details |
 |---|---|---|
 | **Frontend** | React 18 + TypeScript | Vite build, wouter routing, TanStack Query, Tailwind + shadcn/ui, Leaflet maps |
-| **Backend** | Flask (Python) | Blueprint-organized routes, JWT auth (cookie-based), CORS, REST API |
-| **ML Model** | MobileNetV2 ONNX (`pawcare_mobilenetv2_with_features.onnx` + `class_means.npy` & `cov_inv.npy`) | Transfer learning, 6 classes, `T=1.5525`, conf `0.70`, OOD `75.0`; `96.77%` orig / `97.01%` (`n=335`) leak-free |
+| **Backend** | Flask 3 (Python) | App factory (`create_app()`), blueprint-organized routes, JWT auth (cookie-based), CORS, REST API |
+| **ML Model** | MobileNetV2 ONNX ([Model Card](model/MODEL_CARD.md): `pawcare_mobilenetv2_with_features.onnx` + `class_means.npy` & `cov_inv.npy`) | Transfer learning, 6 classes, `T=1.5525`, conf `0.70`, OOD `75.0`; **`97.01%` (`n=335`) clean leak-free Kaggle subset** (headline figure) |
 | **Database** | Neon Postgres | Persistent, free tier |
 | **Image Storage** | Cloudinary | Persistent cloud storage, free tier — no local disk fallback |
 | **Deployment** | Render + Vercel | Backend on Render, frontend on Vercel (via a rewrite proxy for first-party cookies) |
@@ -119,8 +121,8 @@ Detailed specifications, component interactions, threat models, and operational 
 
 ```bash
 # Clone backend repo
-git clone https://github.com/karthi206/Pawcare-backend.git
-cd Pawcare-backend
+git clone https://github.com/karthi206/pawcare-ai-backend.git
+cd pawcare-ai-backend
 
 # Create virtual environment
 python -m venv venv
@@ -142,6 +144,10 @@ CLOUDINARY_API_SECRET=your-api-secret
 FIXED_ADMIN_USERNAME=admin
 FIXED_ADMIN_PASSWORD=set-a-password
 
+# Run database migrations and explicit admin seeding (not run at app startup)
+python manage_db.py upgrade
+python manage_db.py seed-admin  # or: flask --app app seed-admin
+
 # Run Flask
 python app.py
 ```
@@ -152,8 +158,8 @@ Backend runs at: `http://localhost:5000`
 
 ```bash
 # Clone frontend repo (in a new terminal/folder)
-git clone <frontend-repo-url>
-cd pawcare-frontend
+git clone https://github.com/karthi206/pawcare-ai-frontend.git
+cd pawcare-ai-frontend
 
 # Install dependencies
 npm install
@@ -184,7 +190,13 @@ Frontend runs at: `http://localhost:5173`
    RESEND_API_KEY=<your-resend-key>
    ADMIN_EMAIL=<admin-notification-inbox>
    ```
-4. Deploy
+4. Deploy (Gunicorn runs `app:app`, which uses the side-effect-free `create_app()` factory)
+5. Run schema migrations and seed the admin account explicitly (not run at app startup):
+   ```
+   python manage_db.py upgrade
+   python manage_db.py seed-admin
+   ```
+6. Verify liveness and readiness probes: `GET /health` (`200 ok`) and `GET /ready` (`200 ready`).
 
 **Backend live at:** https://pawcare-backend-eimp.onrender.com
 
@@ -205,19 +217,25 @@ Frontend runs at: `http://localhost:5173`
 
 ## 📊 Model Performance
 
+**Documentation & published evaluation artifacts:**
+- [Model Card](model/MODEL_CARD.md) · [Model Manifest](model/manifest.json)
+- [Confusion Matrices (Markdown)](ml/evaluation/CONFUSION_MATRICES.md) · [Confusion Matrices (JSON)](ml/evaluation/confusion_matrices.json)
+- [Split Manifest (CSV)](ml/evaluation/split_manifest.csv) · [Threshold Re-derivation Report](ml/evaluation/RESULTS_REPORT.md)
+
 - **Architecture:** MobileNetV2 transfer learning, dual-output ONNX export (`pawcare_mobilenetv2_with_features.onnx` + `.onnx.data`: class logits + 1280-dim pooled features), paired with `class_means.npy`, `cov_inv.npy`, and `general_imagenet_model.onnx` (ImageNet dog gate)
 - **Dataset:** Kaggle "Dog's Skin Diseases Image Dataset" — 4,315 images across 6 classes, predefined train/valid/test split (3022/860/433)
-- **Test accuracy (Original 433-image Kaggle test set):** `96.77%` (`419/433`) raw accuracy; `98.02%` (`397/405`) accepted accuracy (`93.53%` coverage; 4 OOD rejections + 24 confidence rejections)
-- **Test accuracy (Leak-free Kaggle subset, `n=335`):** `97.01%` (`325/335`) raw accuracy (`95.93%` macro F1) after removing `98` test images that had duplicates in train/val; `97.76%` (`305/312`) accepted accuracy (`96.90%` macro F1, `93.13%` coverage; 3 OOD rejections + 20 confidence rejections; per-class raw F1 `0.9143–1.0000`)
+- **Headline figure — Clean leak-free Kaggle test subset (`n=335`):** **`97.01%` (`325/335`) raw accuracy** (`95.93%` macro F1) after excluding `98` test images that overlapped train/val in duplicate clusters; **`97.76%` (`305/312`) accepted accuracy** (`96.90%` macro F1, `93.13%` coverage; 3 OOD rejections + 20 confidence rejections)
+- **Original 433-image Kaggle test set (reference only, affected by leakage):** `96.77%` (`419/433`) raw accuracy; `98.02%` (`397/405`) accepted accuracy (`93.53%` coverage; 4 OOD rejections + 24 confidence rejections)
 - **Calibration:** Temperature scaling (`T=1.5525`), fit via LBFGS on validation logits
 - **Confidence threshold:** `0.70`, rejecting low-confidence predictions as `unable_to_classify`
 - **OOD detection:** Mahalanobis distance on pooled features vs. `class_means.npy` and `cov_inv.npy` (threshold `75.0`) — catches inputs far from training features as `not_recognized` (HTTP 422)
 - **Inference time:** <100ms per image (ONNX Runtime CPU)
 
 ### Limitations
-- **Single validated source:** Kaggle is currently the only validated dataset source; external validation on independent RGB data is still pending.
-- **Dataset leakage & small test slices:** Our dataset audit found 246 train/val/test leakage clusters across the Kaggle set (98 of 433 test images overlapped with train/val), and per-class clean test sizes are small (e.g., `Hypersensitivity` n=17, `Healthy` n=34, `Fungal_infections` n=38, `Dermatitis` n=52).
-- **Clinical boundary:** Even at 97%+ test accuracy, the model still misclassifies in edge cases and is a screening aid only — veterinary verification remains essential.
+- **No successful external validation:** Kaggle is currently the only validated dataset source; external validation on independent RGB data is still pending (the Mendeley multispectral dataset was audited only, and 15 of 62 labeled RGB cases overlapped Kaggle).
+- **v2 training notebook not published:** The ML v2 Google Colab training/export notebook, random seeds, pinned training dependencies, dog-gate export script, and OOD fitting script are not in the repository (archived `scripts/archive/train_model.py` is retired and does not produce the deployed `v2.0` model).
+- **Dataset leakage & small test slices:** Our dataset audit found 246 train/val/test leakage clusters across the Kaggle set (98 of 433 test images overlapped with train/val), and per-class clean test sizes are small (`Hypersensitivity` n=17, `Healthy` n=34, `Fungal_infections` n=38, `Dermatitis` n=52).
+- **Clinical boundary:** Even at 97%+ clean-subset accuracy, the model still misclassifies in edge cases and is a screening aid only — veterinary verification remains essential.
 
 ---
 
@@ -227,43 +245,48 @@ Frontend runs at: `http://localhost:5173`
 - ✅ Token revocation blocklist (`TokenBlocklist`) with fail-closed revocation check on every authenticated request
 - ✅ Role-based access control (user/vet/admin), verified live against PostgreSQL on every protected request
 - ✅ Werkzeug `ProxyFix` middleware with strict `TRUST_PROXY_HOPS` validation for real client IP attribution behind Vercel/Render
-- ✅ Flask-Limiter rate limiting across mutating and third-party routes (`/auth/login`, `/upload`, `/api/geocode/reverse` [30/min], `/api/ngos/live-nearby` [10/min])
-- ✅ Strict open-redirect prevention on `/uploads/<filename>` with `urllib.parse` HTTPS validation restricting redirects strictly to `res.cloudinary.com`
+- ✅ Flask-Limiter rate limiting with **in-memory storage** (default `memory://`, consistent on the single Render worker `-w 1`; set `RATELIMIT_STORAGE_URI` if scaling beyond 1 worker): `POST /auth/login` **5/min**, `POST /auth/register` **10/min**, `POST /upload` **20/hr**, `GET /geocode/reverse` (default **30/min** via `RATELIMIT_GEOCODE_REVERSE`), and `GET /ngos/live-nearby` (default **10/min** via `RATELIMIT_NGOS_LIVE_NEARBY`); `/health` and `/ready` are exempt
+- ✅ Authenticated case photo delivery via `GET /cases/<id>/image` (5-minute Cloudinary private download URL redirect for `authenticated` uploads); `GET /uploads/<filename>` requires auth, serves legacy local files only, and never redirects externally
 - ✅ HTML injection / XSS prevention via `html.escape()` on all user-supplied fields in transactional vet/admin emails
 - ✅ Generic error sanitization on `/upload` failure responses preventing traceback disclosure to clients
-- ✅ Fail-loud startup enforcement: missing `DATABASE_URL`, weak `JWT_SECRET_KEY` (<32 chars), or missing `FIXED_ADMIN_PASSWORD` halts boot
+- ✅ Fail-loud startup enforcement: missing `DATABASE_URL` or missing `JWT_SECRET_KEY` halts boot (`FIXED_ADMIN_PASSWORD` is enforced only when running `seed-admin`)
 - ✅ PII protection: NGO IDs logged instead of plaintext email addresses on notification dispatch failures
 - ✅ Password policy strictly enforcing `MIN_PASSWORD_LENGTH = 8` on registration and password updates
 - ✅ Pet status enumeration validation strictly enforced against `{'available', 'adopted', 'pending'}`
-- ✅ Gated diagnostic route `/api/_debug/ip` returning 404 by default unless `DEBUG_IP_ROUTE=true` is explicitly set
-- ✅ Image upload validation: extension allowlist, MIME check, Pillow verification, dimension bounds
+- ✅ Image upload validation: extension allowlist, MIME check, Pillow verification, EXIF/GPS metadata stripping, dimension bounds
 - ✅ Cloudinary-only image storage — no local disk fallback (returns 502 if upload fails, rather than persisting locally)
-- ✅ Pinned production dependencies in `requirements.txt` (`cloudinary==1.46.0`, `requests==2.33.1`, `resend==2.42.0`)
-- ✅ Comprehensive automated test suite: **60 passed tests** in `tests/` covering auth, rate-limiting, uploads, emails, and security regressions
+- ✅ Pinned production dependencies in `requirements.txt` (`cloudinary==1.46.0`, `requests==2.33.1`, `resend==2.42.0`, `Flask-Limiter==3.8.0`, `alembic==1.20.0`, `Mako==1.4.3`)
+- ✅ Comprehensive automated test suite: **165 passed tests** in `tests/` covering auth, RBAC, rate-limiting, uploads, case images, clusters, health/readiness probes, migrations, emails, and security regressions
 
 ---
 
 ## 🛠️ API Endpoints
 
+### Health & Readiness
+- `GET /health` — Liveness probe (unauthenticated, rate-limit-exempt)
+- `GET /ready` — Readiness probe checking DB connectivity and loaded models (unauthenticated, rate-limit-exempt)
+
 ### Authentication
-- `POST /auth/register` — Create new user/vet account
-- `POST /auth/login` — Login
-- `POST /auth/logout` — Logout
+- `POST /auth/register` — Create new user/vet account (10/min)
+- `POST /auth/login` — Login (5/min)
+- `POST /auth/logout` — Logout (revokes JWT in `TokenBlocklist`)
 - `GET /auth/me` — Get current user
 - `PATCH /auth/profile` — Update profile
 - `PATCH /auth/password` — Change password
 
 ### Cases
-- `POST /upload` — Upload dog photo & get diagnosis
-- `GET /uploads/<filename>` — Serve an uploaded image
-- `GET /cases` — List cases (auth required)
+- `POST /upload` — Upload dog photo & get diagnosis (20/hr)
+- `GET /cases/<id>/image` — Authorized case photo access (redirects to expiring Cloudinary private URL for authenticated uploads)
+- `GET /uploads/<filename>` — Serve legacy local case photo only (auth + ownership/verified-vet/admin check; no external redirects)
+- `GET /cases` — List cases (auth required; own cases for users, all for verified vets/admins)
 - `GET /cases/<id>` — Get case details (auth required)
-- `PATCH /cases/<id>/status` — Vet confirms/corrects diagnosis
-- `GET /clusters` — Get outbreak clusters
+- `PATCH /cases/<id>/status` — Verified vet or admin confirms/corrects diagnosis
+- `GET /clusters` — Get outbreak clusters (redacted for public callers; full details for verified vets/admins)
 
 ### Pets (Adoption)
 - `GET /pets` — List available pets
 - `POST /pets` — Admin adds pet (requires auth)
+- `PATCH / PUT /pets/<id>` — Admin updates pet details/status (requires auth)
 - `POST /pets/<id>/adopt` — User requests adoption
 
 ### Admin
@@ -288,49 +311,60 @@ Every route above is also available under an `/api/...` prefix (e.g. `/api/auth/
 
 ## 📁 Project Structure
 
-### Backend Repo (`Pawcare-backend`)
+### Backend Repo (`pawcare-ai-backend`)
 ```
-Pawcare-backend/
-├── app.py                     # Flask app factory: config, CORS, JWT error handlers, blueprint registration
-├── config.py                  # Env-backed Config class, .env loading, JWT secret enforcement
-├── extensions.py              # Shared db / jwt extension instances
-├── helpers.py                 # Shared helper functions
+pawcare-ai-backend/
+├── app.py                     # Side-effect-free Flask app factory (create_app), /health & /ready probes, seed-admin CLI
+├── manage_db.py               # Standalone DB CLI: check, stamp-baseline, upgrade, seed-admin
+├── alembic.ini                # Alembic migration configuration
+├── migrations/                # Versioned schema migrations (0001_baseline, 0002_case_created_at_idx)
+├── config.py                  # Env-backed Config class, .env loading, DATABASE_URL & JWT_SECRET_KEY enforcement
+├── extensions.py              # Shared db / jwt / limiter extension instances (in-memory rate limiter)
+├── helpers.py                 # Shared auth/RBAC helpers (incl. require_verified_vet_or_admin)
 ├── ml.py                      # Loads ONNX models + OOD reference arrays at startup
-├── models.py                  # SQLAlchemy models (Case, User, NGO, NGONotification, Pet, AdoptionRequest)
-├── clustering.py              # Outbreak detection (weighted, time-windowed Haversine clustering)
-├── email_service.py           # Resend API integration (vet registration/decision emails)
+├── models.py                  # SQLAlchemy models (Case, User, NGO, NGONotification, Pet, AdoptionRequest, TokenBlocklist)
+├── clustering.py              # Outbreak detection (dedup by image hash + label, 2 vet-confirmed for confirmed outbreak)
+├── email_service.py           # Resend API integration (vet registration/decision & NGO alert emails)
+├── startup.py                 # Explicit seed_fixed_admin() helper (called only via manage_db.py or flask CLI, not at startup)
 ├── clean_duplicate_cases.py   # Standalone dedup script (dry-run by default, --execute to apply)
-├── startup.py                 # DB migrations + fixed-admin seeding, run at app startup
+├── migrate_case_images.py     # Standalone Cloudinary image migration helper (dry-run by default)
+├── verify_models.py           # Model/OOD artifact checksum and metadata verifier
 ├── requirements.txt
 ├── routes/
 │   ├── auth.py                 # Register/login/logout/me/profile/password
-│   ├── cases.py                # Upload, case listing, status updates, clusters
+│   ├── cases.py                # Upload, case images, case listing, status updates, clusters
 │   ├── ngos.py                 # NGO CRUD, nearby search, live discovery, notify
-│   ├── pets.py                 # Pet listing, adoption requests
+│   ├── pets.py                 # Pet listing, update, adoption requests
 │   ├── admin.py                # Vet approval workflow, corrections export
 │   └── geocode.py              # Reverse geocoding
 ├── services/
 │   ├── geocoding.py             # Geocoding provider integration
 │   └── osm.py                   # OpenStreetMap Overpass integration
 ├── utils/
-│   ├── geo.py                   # Haversine + geo helpers
-│   └── validation.py            # Image/input validation
+│   ├── case_media.py            # Authenticated Cloudinary ref helpers & legacy URL checks
+│   ├── geo.py                   # Haversine + coordinate validators
+│   └── validation.py            # Image validation & EXIF/GPS metadata stripping
+├── ml/evaluation/              # split_manifest.csv, confusion_matrices.json, CONFUSION_MATRICES.md, RESULTS_REPORT.md
 ├── model/
+│   ├── MODEL_CARD.md                                          # Model card & provenance gaps
+│   ├── manifest.json                                          # Machine-readable artifact inventory & SHA-256s
 │   ├── pawcare_mobilenetv2_with_features.onnx (+ .onnx.data)  # Disease detector, dual-output
 │   ├── general_imagenet_model.onnx                            # Dog detection gate
 │   ├── class_means.npy / cov_inv.npy                          # Mahalanobis OOD reference
-│   └── cnn_model.py                                            # Model loading & inference logic
-├── scripts/archive/            # Legacy one-off scripts, kept out of active code
+│   └── cnn_model.py                                           # Model loading & inference logic
+├── tests/                      # Automated pytest suite
+├── scripts/archive/            # Retired legacy one-off scripts (incl. retired train_model.py)
 ├── uploads/                    # Temp folder for image processing
 └── README.md
 ```
 
-### Frontend Repo (`pawcare-frontend`)
+### Frontend Repo (`pawcare-ai-frontend`)
 ```
-pawcare-frontend/
+pawcare-ai-frontend/
 ├── client/src/
 │   ├── components/
 │   │   ├── CaseMap.tsx             # Outbreak clustering map (Leaflet)
+│   │   ├── ErrorBoundary.tsx       # Route/root error boundary
 │   │   ├── ErrorState.tsx          # Reusable error UI
 │   │   ├── RequireAuth.tsx         # Route guard for logged-in-only pages
 │   │   ├── layout/AppLayout.tsx    # Nav, header/footer
@@ -338,13 +372,14 @@ pawcare-frontend/
 │   ├── pages/
 │   │   ├── Landing.tsx, DiseaseDetection.tsx, NgoLocator.tsx,
 │   │   ├── CaseTracker.tsx, AdoptionPortal.tsx, AdminPanel.tsx,
-│   │   └── Login.tsx, Register.tsx, not-found.tsx
+│   │   └── Login.tsx, Register.tsx, Profile.tsx, not-found.tsx
 │   ├── hooks/
 │   │   ├── use-auth.tsx            # Auth context & cookie-based session state
 │   │   └── use-toast.ts
 │   ├── lib/
 │   │   ├── api-client.ts           # Fetch wrapper: cookies, CSRF header, retries, single-flight dedup
-│   │   ├── config.ts                # API_URL (relative /api by default)
+│   │   ├── config.ts               # API_URL (relative /api by default)
+│   │   ├── geocoding.ts            # Reverse geocoding helper
 │   │   └── queryClient.ts, utils.ts
 │   ├── App.tsx                      # Router, RequireAuth-wrapped routes
 │   └── main.tsx
@@ -362,7 +397,8 @@ pawcare-frontend/
 | Three blank routes for unauthenticated guests | **Resolved** | Protected routes (`/ngo-locator`, `/cases`, `/adoption`, `/profile`, `/admin`) wrapped with `<RequireAuth>` guard in `App.tsx` |
 | No password reset | Not implemented | Contact admin |
 | No email verification | Not implemented | Manual approval workflow |
-| No independent external validation dataset benchmarked | ML gap | Dataset audit complete (`97.01%`, `n=335` leak-free Kaggle); external RGB validation pending |
+| No successful external validation | ML gap | Clean Kaggle subset (`97.01%`, `n=335`) is the headline figure; external RGB validation pending |
+| v2 training notebook not published | Reproducibility gap | Colab notebook, seeds, and export/OOD fitting scripts are not in the repo |
 | Mobile app not available | Out of scope | Responsive web design works well |
 | Model retraining manual | Not automated | Export vet corrections, retrain in Colab |
 
@@ -377,7 +413,6 @@ pawcare-frontend/
 - Donation integration to fund NGO work
 - Multi-language support
 - PDF report generation
-- General-purpose API rate limiting
 
 ---
 
