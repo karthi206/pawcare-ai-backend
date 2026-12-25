@@ -240,7 +240,7 @@ def test_architecture_and_extensions_notes():
     assert "worker" in ext_content.lower()
 
     # Verify ARCHITECTURE.md exists and contains rate limiting & worker notes
-    arch_path = os.path.join(os.path.dirname(__file__), "..", "..", "ARCHITECTURE.md")
+    arch_path = os.path.join(os.path.dirname(__file__), "..", "ARCHITECTURE.md")
     assert os.path.exists(arch_path)
     with open(arch_path, "r", encoding="utf-8") as f:
         arch_content = f.read()
